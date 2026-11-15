@@ -25,6 +25,17 @@ Result shape:
 """
 
 import time
+from typing import Optional
+
+# Re-export language configurations so app.py only talks to src.pipeline
+from src.config import (
+    SPEECH_LANGUAGES,
+    SPEECH_LANGUAGES_INDIAN,
+    SPEECH_LANGUAGES_FOREIGN,
+    OCR_LANGUAGES,
+    OCR_LANGUAGES_INDIAN,
+    OCR_LANGUAGES_FOREIGN,
+)
 
 
 def save_upload_to_temp(uploaded_file) -> str:
@@ -50,6 +61,7 @@ def analyze_video(
     max_frames: int = 8,
     whisper_model=None,
     speech_model_size: str = "base",
+    speech_language: Optional[str] = None,
     ocr_reader=None,
     ocr_languages: tuple = ("en",),
 ) -> dict:
@@ -103,7 +115,7 @@ def analyze_video(
         if model is None:
             model = load_whisper(speech_model_size)
 
-        speech_result = transcribe(model, video_path)
+        speech_result = transcribe(model, video_path, language=speech_language)
         data["speech"] = speech_result
     except Exception as e:
         data["errors"]["speech"] = str(e)

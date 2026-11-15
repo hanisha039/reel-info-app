@@ -1,2 +1,100 @@
-"""Project-wide configuration: paths, model names, constants."""
+"""
+src/config.py
+Project-wide configuration: supported languages, model defaults, constants.
+Includes comprehensive Indian and Foreign languages for Speech (ASR) and OCR.
+"""
 
+# ── Speech Recognition Languages (faster-whisper) ───────────────────────────
+# None indicates automatic language detection
+SPEECH_LANGUAGES_INDIAN = {
+    "🇮🇳 Hindi": "hi",
+    "🇮🇳 Bengali": "bn",
+    "🇮🇳 Tamil": "ta",
+    "🇮🇳 Telugu": "te",
+    "🇮🇳 Marathi": "mr",
+    "🇮🇳 Urdu": "ur",
+    "🇮🇳 Gujarati": "gu",
+    "🇮🇳 Kannada": "kn",
+    "🇮🇳 Malayalam": "ml",
+    "🇮🇳 Punjabi": "pa",
+    "🇮🇳 Nepali": "ne",
+    "🇮🇳 Sanskrit": "sa",
+    "🇮🇳 Assamese": "as",
+}
+
+SPEECH_LANGUAGES_FOREIGN = {
+    "🌍 English": "en",
+    "🌍 Spanish": "es",
+    "🌍 French": "fr",
+    "🌍 German": "de",
+    "🌍 Japanese": "ja",
+    "🌍 Korean": "ko",
+    "🌍 Chinese (Mandarin)": "zh",
+    "🌍 Russian": "ru",
+    "🌍 Arabic": "ar",
+    "🌍 Portuguese": "pt",
+    "🌍 Italian": "it",
+    "🌍 Indonesian": "id",
+    "🌍 Turkish": "tr",
+    "🌍 Vietnamese": "vi",
+    "🌍 Thai": "th",
+    "🌍 Dutch": "nl",
+    "🌍 Polish": "pl",
+    "🌍 Swedish": "sv",
+    "🌍 Ukrainian": "uk",
+    "🌍 Persian (Farsi)": "fa",
+}
+
+# Unified Speech Language Map for UI selection
+SPEECH_LANGUAGES = {
+    "🌐 Auto-detect (any language automatically)": None,
+    **SPEECH_LANGUAGES_INDIAN,
+    **SPEECH_LANGUAGES_FOREIGN,
+}
+
+
+# ── OCR Supported Languages (EasyOCR) ────────────────────────────────────────
+# Maps display labels to verified EasyOCR language codes
+OCR_LANGUAGES_INDIAN = {
+    "🇮🇳 Hindi": "hi",
+    "🇮🇳 Bengali": "bn",
+    "🇮🇳 Tamil": "ta",
+    "🇮🇳 Telugu": "te",
+    "🇮🇳 Marathi": "mr",
+    "🇮🇳 Kannada": "kn",
+    "🇮🇳 Urdu": "ur",
+    "🇮🇳 Bhojpuri": "bho",
+    "🇮🇳 Maithili": "mai",
+    "🇮🇳 Nepali": "ne",
+    "🇮🇳 Assamese": "as",
+}
+
+OCR_LANGUAGES_FOREIGN = {
+    "🌍 English": "en",
+    "🌍 Spanish": "es",
+    "🌍 French": "fr",
+    "🌍 German": "de",
+    "🌍 Japanese": "ja",
+    "🌍 Korean": "ko",
+    "🌍 Chinese (Simplified)": "ch_sim",
+    "🌍 Chinese (Traditional)": "ch_tra",
+    "🌍 Russian": "ru",
+    "🌍 Arabic": "ar",
+    "🌍 Portuguese": "pt",
+    "🌍 Italian": "it",
+    "🌍 Indonesian": "id",
+    "🌍 Turkish": "tr",
+    "🌍 Vietnamese": "vi",
+    "🌍 Thai": "th",
+    "🌍 Dutch": "nl",
+    "🌍 Polish": "pl",
+    "🌍 Swedish": "sv",
+    "🌍 Ukrainian": "uk",
+    "🌍 Persian": "fa",
+}
+
+# Unified OCR Language Map for UI selection
+OCR_LANGUAGES = {
+    **OCR_LANGUAGES_FOREIGN,
+    **OCR_LANGUAGES_INDIAN,
+}

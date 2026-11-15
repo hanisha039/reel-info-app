@@ -22,6 +22,8 @@ from src.pipeline import (
     load_whisper_model,
     load_ocr_reader,
     save_upload_to_temp,
+    SPEECH_LANGUAGES,
+    OCR_LANGUAGES,
 )
 
 # ── Page config ──────────────────────────────────────────────────────────────
@@ -59,23 +61,48 @@ with st.sidebar:
         help="How many representative frames to extract from the video.",
     )
 
-    st.subheader("🗣️ Speech")
+    # ── Task 2: Speech settings ──
+    st.subheader("🗣️ Speech Recognition")
     speech_model_size = st.selectbox(
         "Speech model",
         options=["tiny", "base", "small"],
         index=1,
-        help="Try small for Hindi/Hinglish",
+        help="Try small for Indian languages / Hinglish for better accuracy.",
     )
-    st.caption("ℹ️ First run downloads the speech model (about 150 MB for base) and needs internet.")
 
-    st.subheader("📝 OCR (On-screen text)")
-    read_hindi = st.checkbox(
-        "Also read Hindi text",
-        value=False,
-        help="Enables Hindi along with English text detection.",
+    speech_lang_label = st.selectbox(
+        "Speech language",
+        options=list(SPEECH_LANGUAGES.keys()),
+        index=0,
+        help="Auto-detect identifies any spoken language automatically. You can also pick a specific Indian or foreign language.",
     )
-    ocr_languages = ("hi", "en") if read_hindi else ("en",)
-    st.caption("ℹ️ First run downloads OCR models (~30 MB for English, ~50 MB for Hindi) and needs internet.")
+    speech_language_code = SPEECH_LANGUAGES[speech_lang_label]
+    st.caption("ℹ️ First run downloads the speech model (~150 MB for base) and needs internet.")
+
+    # ── Task 3: OCR settings ──
+    st.subheader("📝 On-Screen Text (OCR)")
+    ocr_mode = st.radio(
+        "OCR Language Mode",
+        options=["🌐 Auto / Common (English + Hindi)", "🎯 Choose Specific Languages"],
+        index=0,
+        help="Auto/Common detects English and Hindi automatically. Choose specific languages to pick from Indian and foreign languages.",
+    )
+
+    if ocr_mode == "🌐 Auto / Common (English + Hindi)":
+        ocr_languages = ("en", "hi")
+        st.caption("Using: English (`en`) + Hindi (`hi`)")
+    else:
+        selected_ocr_labels = st.multiselect(
+            "Select languages to read on screen",
+            options=list(OCR_LANGUAGES.keys()),
+            default=["🌍 English", "🇮🇳 Hindi"],
+            help="Select any combination of Indian and Foreign languages.",
+        )
+        if not selected_ocr_labels:
+            selected_ocr_labels = ["🌍 English"]
+        ocr_languages = tuple(sorted(set(OCR_LANGUAGES[lbl] for lbl in selected_ocr_labels)))
+
+    st.caption("ℹ️ First run downloads OCR models for selected languages and needs internet.")
 
 # ── File uploader ─────────────────────────────────────────────────────────────
 uploaded = st.file_uploader(
@@ -87,7 +114,7 @@ uploaded = st.file_uploader(
 if uploaded:
     st.video(uploaded)
 
-# ── Analyze button ────────────────────────────────────────────────────────────
+# ── Analyze button ────────────────────────────────────────────────────
 if uploaded and st.button("Analyze", type="primary"):
     # Save the upload to a temp file (deleted when analysis finishes)
     tmp_path = save_upload_to_temp(uploaded)
@@ -111,6 +138,7 @@ if uploaded and st.button("Analyze", type="primary"):
                 max_frames=max_frames,
                 whisper_model=whisper_model,
                 speech_model_size=speech_model_size,
+                speech_language=speech_language_code,
                 ocr_reader=ocr_reader,
                 ocr_languages=ocr_languages,
             )
