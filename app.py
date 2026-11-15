@@ -4,14 +4,12 @@ Only talks to src/pipeline.py; never imports video_utils or models directly.
 """
 
 import json
-import tempfile
 from pathlib import Path
 
 import cv2
-import numpy as np
 import streamlit as st
 
-from src.pipeline import analyze_video
+from src.pipeline import analyze_video, save_upload_to_temp
 
 # ── Page config ──────────────────────────────────────────────────────────────
 st.set_page_config(
@@ -45,21 +43,18 @@ if uploaded:
     st.video(uploaded)
 
 # ── Analyze button ────────────────────────────────────────────────────────────
-if uploaded and st.button("🔍 Analyse", type="primary"):
+if uploaded and st.button("Analyze", type="primary"):
     # Save the upload to a temp file (deleted when we're done)
-    suffix = Path(uploaded.name).suffix
-    with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
-        tmp.write(uploaded.getvalue())
-        tmp_path = tmp.name
-
-    with st.spinner("Analysing video…"):
-        result = analyze_video(tmp_path, max_frames=max_frames)
-
-    # Clean up the temp file straight away
+    tmp_path = save_upload_to_temp(uploaded)
     try:
-        Path(tmp_path).unlink()
-    except Exception:
-        pass  # not critical
+        with st.spinner("Analysing video…"):
+            result = analyze_video(tmp_path, max_frames=max_frames)
+    finally:
+        # Never keep uploaded files permanently
+        try:
+            Path(tmp_path).unlink(missing_ok=True)
+        except Exception:
+            pass
 
     # Persist results so the page doesn't reset on widget interaction
     st.session_state["result"] = result
@@ -87,11 +82,14 @@ if "result" in st.session_state:
     with tab1:
         info = data.get("video_info", {})
 
-        # Quick stats row
-        col_a, col_b, col_c = st.columns(3)
-        col_a.metric("⏱ Duration", f"{info.get('duration_seconds', 0):.1f} s")
-        col_b.metric("📐 Resolution", f"{info.get('width', '?')} × {info.get('height', '?')}")
-        col_c.metric("🎞 Keyframes found", len(frames))
+        # Length and size metrics
+        col_len, col_size, col_res, col_frames = st.columns(4)
+        col_len.metric("⏱ Length", f"{info.get('duration_seconds', 0):.1f} s")
+        size_kb = info.get("size_bytes", 0) / 1024
+        size_str = f"{size_kb:.1f} KB" if size_kb < 1024 else f"{info.get('size_mb', 0):.2f} MB"
+        col_size.metric("💾 Size", size_str)
+        col_res.metric("📐 Resolution", f"{info.get('width', '?')} × {info.get('height', '?')}")
+        col_frames.metric("🎞 Keyframes", len(frames))
 
         st.divider()
         st.subheader("🖼 Keyframes")
@@ -117,8 +115,7 @@ if "result" in st.session_state:
             for step, secs in data.get("timings_seconds", {}).items():
                 st.write(f"**{step}**: {secs} s")
 
-        # JSON download button
-        # Frames are numpy arrays – strip them before serialising
+        # JSON download button (frames are numpy arrays – omitted from json data)
         json_data = json.dumps(data, indent=2, default=str)
         st.download_button(
             label="⬇️ Download results (JSON)",

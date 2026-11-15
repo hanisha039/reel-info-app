@@ -6,14 +6,21 @@ Result shape:
 {
   "data": {
       "video_info": {...},
-      "timings_seconds": {"video_info": 0.12, ...},
-      "errors": {"video_info": "some error message", ...}
+      "keyframe_times": [0.0, 3.0, ...],
+      "timings_seconds": {"video_info": 0.01, ...},
+      "errors": {"video_info": "...", ...}
   },
   "frames": [(time_float, bgr_numpy_array), ...]
 }
 """
 
 import time
+
+
+def save_upload_to_temp(uploaded_file) -> str:
+    """Helper to save an uploaded file to a temporary location."""
+    from src.video_utils import save_upload_to_temp as _save
+    return _save(uploaded_file)
 
 
 def analyze_video(video_path: str, max_frames: int = 8) -> dict:

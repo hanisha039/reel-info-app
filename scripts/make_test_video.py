@@ -1,6 +1,6 @@
 """
 scripts/make_test_video.py
-Creates sample_videos/test_clip.mp4 - a 12-second vertical video (352x640)
+Creates sample_videos/test_clip.mp4 - a 12-second vertical video (360x640)
 with 4 colour scenes of 3 seconds each and big white text overlaid.
 Uses imageio-ffmpeg (H.264) so the clip plays in every browser.
 
@@ -24,14 +24,14 @@ except ImportError:
 
 # ── Video parameters ─────────────────────────────────────────────────────────
 OUT_PATH = Path(__file__).parent.parent / "sample_videos" / "test_clip.mp4"
-WIDTH, HEIGHT = 352, 640      # vertical / portrait (352 is divisible by 16)
+WIDTH, HEIGHT = 360, 640      # vertical / portrait (exact 360x640)
 FPS = 30
 SCENE_DURATION = 3            # seconds per scene
 SCENES = [
-    {"color": (10,  10,  10),  "text": "MANHWA RECOMMENDATION"},   # near black
-    {"color": (200, 50,  50),  "text": "Top 3 reasons to read it"}, # bright red
-    {"color": (50, 200, 50),   "text": "Episode 1 is free online"}, # bright green
-    {"color": (50,  50, 200),  "text": "Follow for more"},          # bright blue
+    {"color": (30,  20,  80),  "text": "MANHWA RECOMMENDATION"},    # dark purple/navy
+    {"color": (180, 40,  40),  "text": "Top 3 reasons to read it"},  # crimson red
+    {"color": (30,  160, 50),  "text": "Episode 1 is free online"},  # emerald green
+    {"color": (220, 150, 30),  "text": "Follow for more"},           # amber orange
 ]
 
 # ── Font settings ─────────────────────────────────────────────────────────────
@@ -41,13 +41,13 @@ FONT_THICKNESS = 2
 TEXT_COLOR = (255, 255, 255)  # white
 
 
-def _draw_frame(scene: dict, frame_idx: int) -> np.ndarray:
+def _draw_frame(scene: dict) -> np.ndarray:
     """Draw one BGR frame: solid background + centred white text."""
     # Note: OpenCV colour order is BGR, not RGB
     bgr_color = scene["color"][::-1]          # convert RGB -> BGR
     frame = np.full((HEIGHT, WIDTH, 3), bgr_color, dtype=np.uint8)
 
-    # Wrap text so it fits in 320 px
+    # Wrap text so it fits comfortably within the video width
     words = scene["text"].split()
     lines, line = [], ""
     for word in words:
@@ -60,8 +60,8 @@ def _draw_frame(scene: dict, frame_idx: int) -> np.ndarray:
             line = test
     lines.append(line)
 
-    # Centre the block of text
-    line_h = cv2.getTextSize("A", FONT, FONT_SCALE, FONT_THICKNESS)[0][1] + 14
+    # Centre the block of text vertically
+    line_h = cv2.getTextSize("A", FONT, FONT_SCALE, FONT_THICKNESS)[0][1] + 16
     total_h = line_h * len(lines)
     y = (HEIGHT - total_h) // 2 + line_h
 
@@ -78,28 +78,30 @@ def _draw_frame(scene: dict, frame_idx: int) -> np.ndarray:
 def main():
     OUT_PATH.parent.mkdir(parents=True, exist_ok=True)
 
-    # imageio writer with H.264 codec → plays in every browser
+    # imageio writer with H.264 codec -> browser-compatible playback
     writer = imageio.get_writer(
         str(OUT_PATH),
         fps=FPS,
         codec="libx264",
-        quality=None,
-        output_params=["-crf", "23", "-preset", "fast", "-pix_fmt", "yuv420p"],
+        macro_block_size=None,
+        pixelformat="yuv420p",
+        output_params=["-crf", "23", "-preset", "fast"],
     )
 
     total_frames = len(SCENES) * SCENE_DURATION * FPS
     written = 0
     for scene in SCENES:
-        for f in range(SCENE_DURATION * FPS):
-            bgr = _draw_frame(scene, f)
-            rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)  # imageio wants RGB
+        bgr = _draw_frame(scene)
+        rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)  # imageio wants RGB
+        for _ in range(SCENE_DURATION * FPS):
             writer.append_data(rgb)
             written += 1
 
     writer.close()
     print(f"✅  Wrote {written} frames → {OUT_PATH}")
-    print(f"    Duration : {written / FPS:.1f} s")
-    print(f"    Size     : {OUT_PATH.stat().st_size / 1024:.0f} KB")
+    print(f"    Resolution: {WIDTH}x{HEIGHT}")
+    print(f"    Duration  : {written / FPS:.1f} s")
+    print(f"    Size      : {OUT_PATH.stat().st_size / 1024:.0f} KB")
 
 
 if __name__ == "__main__":

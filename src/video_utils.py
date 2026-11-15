@@ -14,10 +14,12 @@ import cv2
 
 def save_upload_to_temp(uploaded_file) -> str:
     """Write a Streamlit UploadedFile to a temp file; return the path string."""
-    suffix = Path(uploaded_file.name).suffix  # e.g. ".mp4"
-    # delete=False so we can read it after the with-block
+    suffix = Path(uploaded_file.name).suffix or ".mp4"
     with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
-        tmp.write(uploaded_file.read())
+        if hasattr(uploaded_file, "getvalue"):
+            tmp.write(uploaded_file.getvalue())
+        else:
+            tmp.write(uploaded_file.read())
         return tmp.name
 
 
@@ -26,7 +28,7 @@ def save_upload_to_temp(uploaded_file) -> str:
 def get_video_info(path: str) -> dict:
     """
     Open the video and return fps, total frame count, width, height,
-    and duration in seconds.  Raises ValueError if OpenCV cannot open it.
+    duration in seconds, and file size. Raises ValueError if file cannot be opened.
     """
     cap = cv2.VideoCapture(path)
     if not cap.isOpened():
@@ -38,18 +40,24 @@ def get_video_info(path: str) -> dict:
     height = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
     cap.release()
 
-    # Guard against missing fps metadata (treat as 30 fps)
+    if frames <= 0 or width <= 0 or height <= 0:
+        raise ValueError(f"Could not read valid frames from video: {path!r}")
+
+    # Guard against missing or invalid fps metadata (assume 30 fps)
     if not fps or math.isnan(fps) or fps <= 0:
         fps = 30.0
 
     duration = frames / fps if frames > 0 else 0.0
+    size_bytes = Path(path).stat().st_size if Path(path).exists() else 0
 
     return {
-        "fps": fps,
+        "fps": round(fps, 2),
         "frames": frames,
         "width": width,
         "height": height,
-        "duration_seconds": duration,
+        "duration_seconds": round(duration, 2),
+        "size_bytes": size_bytes,
+        "size_mb": round(size_bytes / (1024 * 1024), 2),
     }
 
 
@@ -136,10 +144,13 @@ def extract_keyframes(
 
     # If we collected too many, keep an evenly spread subset
     if len(candidates) > max_frames:
-        indices = [
-            round(i * (len(candidates) - 1) / (max_frames - 1))
-            for i in range(max_frames)
-        ]
-        candidates = [candidates[i] for i in sorted(set(indices))]
+        if max_frames <= 1:
+            candidates = candidates[:1]
+        else:
+            indices = [
+                round(i * (len(candidates) - 1) / (max_frames - 1))
+                for i in range(max_frames)
+            ]
+            candidates = [candidates[i] for i in sorted(set(indices))]
 
     return candidates
