@@ -13,8 +13,12 @@ Result shape:
           "text": "Full transcript...",
           "segments": [{"start": 0.0, "end": 2.5, "text": "..."}]
       },
-      "timings_seconds": {"video_info": 0.01, "keyframes": 0.12, "speech": 1.2},
-      "errors": {"speech": "Video has no audio track."}
+      "ocr": {
+          "lines": ["TOP 3 REASONS", "EPISODE 1 IS FREE"],
+          "hits": [{"time": 3.0, "text": "Top 3 reasons", "confidence": 0.92}]
+      },
+      "timings_seconds": {"video_info": 0.01, "keyframes": 0.12, "speech": 1.2, "ocr": 0.8},
+      "errors": {}
   },
   "frames": [(time_float, bgr_numpy_array), ...]
 }
@@ -35,11 +39,19 @@ def load_whisper_model(model_size: str = "base"):
     return load_whisper(model_size)
 
 
+def load_ocr_reader(languages: tuple = ("en",)):
+    """Helper to lazily load the EasyOCR Reader instance."""
+    from src.ocr import load_ocr
+    return load_ocr(languages)
+
+
 def analyze_video(
     video_path: str,
     max_frames: int = 8,
     whisper_model=None,
     speech_model_size: str = "base",
+    ocr_reader=None,
+    ocr_languages: tuple = ("en",),
 ) -> dict:
     """
     Run all analysis steps on the given video file.
@@ -57,6 +69,10 @@ def analyze_video(
             "language_probability": 0.0,
             "text": "",
             "segments": [],
+        },
+        "ocr": {
+            "lines": [],
+            "hits": [],
         },
     }
     frames = []
@@ -92,5 +108,19 @@ def analyze_video(
     except Exception as e:
         data["errors"]["speech"] = str(e)
     data["timings_seconds"]["speech"] = round(time.perf_counter() - t0, 3)
+
+    # ── Step 4: On-screen text (EasyOCR) ─────────────────────────────────────
+    t0 = time.perf_counter()
+    try:
+        from src.ocr import read_text_from_frames, load_ocr
+
+        reader = ocr_reader
+        if reader is None:
+            reader = load_ocr(ocr_languages)
+
+        data["ocr"] = read_text_from_frames(reader, frames)
+    except Exception as e:
+        data["errors"]["ocr"] = str(e)
+    data["timings_seconds"]["ocr"] = round(time.perf_counter() - t0, 3)
 
     return {"data": data, "frames": frames}

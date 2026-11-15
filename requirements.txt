@@ -11,4 +11,5 @@ pytest
 imageio[ffmpeg]
 faster-whisper
 av<19
+easyocr
 

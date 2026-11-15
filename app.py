@@ -1,6 +1,6 @@
 """
 Reel Info Assistant – main Streamlit app.
-Only talks to src/pipeline.py; never imports video_utils, asr, or models directly.
+Only talks to src/pipeline.py; never imports video_utils, asr, ocr, or models directly.
 """
 
 import sys
@@ -14,9 +14,15 @@ if str(ROOT_DIR) not in sys.path:
 
 import json
 import cv2
+import pandas as pd
 import streamlit as st
 
-from src.pipeline import analyze_video, load_whisper_model, save_upload_to_temp
+from src.pipeline import (
+    analyze_video,
+    load_whisper_model,
+    load_ocr_reader,
+    save_upload_to_temp,
+)
 
 # ── Page config ──────────────────────────────────────────────────────────────
 st.set_page_config(
@@ -29,11 +35,17 @@ st.title("🎬 Reel Info Assistant")
 st.caption("Upload a short reel and find out what it's about, what's true, and what might be manipulated.")
 
 
-# ── Lazy-load heavy model once with st.cache_resource ────────────────────────
+# ── Lazy-load heavy models once with st.cache_resource ───────────────────────
 @st.cache_resource(show_spinner=False)
 def get_speech_model(model_size: str):
     """Cached loader for Whisper speech recognition model."""
     return load_whisper_model(model_size)
+
+
+@st.cache_resource(show_spinner=False)
+def get_ocr_reader(languages: tuple):
+    """Cached loader for EasyOCR Reader."""
+    return load_ocr_reader(languages)
 
 
 # ── Sidebar ──────────────────────────────────────────────────────────────────
@@ -47,13 +59,23 @@ with st.sidebar:
         help="How many representative frames to extract from the video.",
     )
 
+    st.subheader("🗣️ Speech")
     speech_model_size = st.selectbox(
         "Speech model",
         options=["tiny", "base", "small"],
         index=1,
         help="Try small for Hindi/Hinglish",
     )
-    st.caption("ℹ️ First run downloads the model (about 150 MB for base) and needs internet.")
+    st.caption("ℹ️ First run downloads the speech model (about 150 MB for base) and needs internet.")
+
+    st.subheader("📝 OCR (On-screen text)")
+    read_hindi = st.checkbox(
+        "Also read Hindi text",
+        value=False,
+        help="Enables Hindi along with English text detection.",
+    )
+    ocr_languages = ("hi", "en") if read_hindi else ("en",)
+    st.caption("ℹ️ First run downloads OCR models (~30 MB for English, ~50 MB for Hindi) and needs internet.")
 
 # ── File uploader ─────────────────────────────────────────────────────────────
 uploaded = st.file_uploader(
@@ -65,24 +87,32 @@ uploaded = st.file_uploader(
 if uploaded:
     st.video(uploaded)
 
-# ── Analyze button ────────────────────────────────────────────────────
+# ── Analyze button ────────────────────────────────────────────────────────────
 if uploaded and st.button("Analyze", type="primary"):
     # Save the upload to a temp file (deleted when analysis finishes)
     tmp_path = save_upload_to_temp(uploaded)
     try:
-        # Load the speech model (cached)
+        # Load models (cached with st.cache_resource)
         with st.spinner(f"Loading '{speech_model_size}' speech model (first run downloads ~150 MB)..."):
             try:
                 whisper_model = get_speech_model(speech_model_size)
             except Exception as e:
                 whisper_model = None
 
-        with st.spinner("Analysing video (frames + speech)..."):
+        with st.spinner("Loading OCR model (first run downloads models)..."):
+            try:
+                ocr_reader = get_ocr_reader(ocr_languages)
+            except Exception as e:
+                ocr_reader = None
+
+        with st.spinner("Analysing video (frames + speech + OCR)..."):
             result = analyze_video(
                 tmp_path,
                 max_frames=max_frames,
                 whisper_model=whisper_model,
                 speech_model_size=speech_model_size,
+                ocr_reader=ocr_reader,
+                ocr_languages=ocr_languages,
             )
     finally:
         # Never keep uploaded files permanently
@@ -117,6 +147,7 @@ if "result" in st.session_state:
     with tab1:
         info = data.get("video_info", {})
         speech = data.get("speech", {})
+        ocr_data = data.get("ocr", {})
 
         # Length and size metrics
         col_len, col_size, col_res, col_frames = st.columns(4)
@@ -153,9 +184,7 @@ if "result" in st.session_state:
         prob = speech.get("language_probability", 0.0)
         transcript_text = speech.get("text", "").strip()
 
-        col_lang, _ = st.columns([2, 2])
-        col_lang.markdown(f"**Detected language:** `{lang}` (confidence: {prob * 100:.0f}%)")
-
+        st.markdown(f"**Detected language:** `{lang}` (confidence: {prob * 100:.0f}%)")
         st.markdown("**What was said:**")
         if transcript_text:
             st.info(transcript_text)
@@ -170,6 +199,36 @@ if "result" in st.session_state:
                     st.write(f"**[{seg['start']:.1f}s – {seg['end']:.1f}s]**: {seg['text']}")
             else:
                 st.caption("No segments available.")
+
+        st.divider()
+
+        # ── OCR section: Text shown on screen ─────────────────────────────────
+        st.subheader("📝 Text Shown on Screen")
+
+        ocr_lines = ocr_data.get("lines", [])
+        ocr_hits = ocr_data.get("hits", [])
+
+        if ocr_lines:
+            for line in ocr_lines:
+                st.markdown(f"- **{line}**")
+        else:
+            st.write("*(No text detected on screen)*")
+
+        # Details table expander (time, text, confidence)
+        with st.expander("🔍 OCR details table (time, text, confidence)"):
+            if ocr_hits:
+                df = pd.DataFrame(ocr_hits)
+                df.rename(
+                    columns={
+                        "time": "Time (s)",
+                        "text": "Detected Text",
+                        "confidence": "Confidence",
+                    },
+                    inplace=True,
+                )
+                st.dataframe(df, use_container_width=True)
+            else:
+                st.caption("No text hits detected.")
 
         st.divider()
 
