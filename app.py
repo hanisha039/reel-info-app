@@ -3,9 +3,16 @@ Reel Info Assistant – main Streamlit app.
 Only talks to src/pipeline.py; never imports video_utils, asr, or models directly.
 """
 
-import json
+import sys
 from pathlib import Path
 
+# Add project root directory to sys.path so 'src' can always be imported
+# regardless of what current working directory the script is launched from.
+ROOT_DIR = Path(__file__).resolve().parent
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
+
+import json
 import cv2
 import streamlit as st
 
@@ -58,7 +65,7 @@ uploaded = st.file_uploader(
 if uploaded:
     st.video(uploaded)
 
-# ── Analyze button ────────────────────────────────────────────────────────────
+# ── Analyze button ────────────────────────────────────────────────────
 if uploaded and st.button("Analyze", type="primary"):
     # Save the upload to a temp file (deleted when analysis finishes)
     tmp_path = save_upload_to_temp(uploaded)
@@ -189,3 +196,12 @@ if "result" in st.session_state:
 
     with tab4:
         st.info("🚧 Coming soon – we'll flag signs of deepfakes or out-of-context video.")
+
+
+# ── Allow running directly with `python app.py` ──────────────────────────────
+if __name__ == "__main__":
+    from streamlit.runtime import exists
+    if not exists():
+        import subprocess
+        print("Starting Streamlit app...")
+        subprocess.run([sys.executable, "-m", "streamlit", "run", str(Path(__file__).resolve())])
