@@ -26,3 +26,4 @@ HONESTY RULES (fact-checking and manipulation)
 - Never show a bare TRUE / FALSE / FAKE stamp.
 - Show the claim, a verdict (supported / contradicted / not enough info), a confidence, short evidence snippets and links.
 - Say clearly when something could not be verified. Checkers and detectors can be wrong; show that uncertainty in the UI.
+

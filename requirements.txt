@@ -8,3 +8,5 @@ pandas
 pillow
 python-dotenv
 pytest
+imageio[ffmpeg]
+
