@@ -9,4 +9,6 @@ pillow
 python-dotenv
 pytest
 imageio[ffmpeg]
+faster-whisper
+av<19
 

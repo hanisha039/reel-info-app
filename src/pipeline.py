@@ -7,8 +7,14 @@ Result shape:
   "data": {
       "video_info": {...},
       "keyframe_times": [0.0, 3.0, ...],
-      "timings_seconds": {"video_info": 0.01, ...},
-      "errors": {"video_info": "...", ...}
+      "speech": {
+          "language": "en",
+          "language_probability": 0.98,
+          "text": "Full transcript...",
+          "segments": [{"start": 0.0, "end": 2.5, "text": "..."}]
+      },
+      "timings_seconds": {"video_info": 0.01, "keyframes": 0.12, "speech": 1.2},
+      "errors": {"speech": "Video has no audio track."}
   },
   "frames": [(time_float, bgr_numpy_array), ...]
 }
@@ -23,19 +29,35 @@ def save_upload_to_temp(uploaded_file) -> str:
     return _save(uploaded_file)
 
 
-def analyze_video(video_path: str, max_frames: int = 8) -> dict:
+def load_whisper_model(model_size: str = "base"):
+    """Helper to lazily load the speech recognition model."""
+    from src.asr import load_whisper
+    return load_whisper(model_size)
+
+
+def analyze_video(
+    video_path: str,
+    max_frames: int = 8,
+    whisper_model=None,
+    speech_model_size: str = "base",
+) -> dict:
     """
     Run all analysis steps on the given video file.
-    Each step is wrapped in a try/except so one failure never stops the rest.
+    Each step is wrapped in try/except so one failure never stops the rest.
     Returns a dict with 'data' (JSON-friendly) and 'frames' (numpy arrays).
     """
-    # Import here so heavy modules load only when needed
     from src.video_utils import get_video_info, extract_keyframes
 
     data = {
         "video_info": {},
         "timings_seconds": {},
         "errors": {},
+        "speech": {
+            "language": "unknown",
+            "language_probability": 0.0,
+            "text": "",
+            "segments": [],
+        },
     }
     frames = []
 
@@ -51,10 +73,24 @@ def analyze_video(video_path: str, max_frames: int = 8) -> dict:
     t0 = time.perf_counter()
     try:
         frames = extract_keyframes(video_path, max_frames=max_frames)
-        # Store timestamps (the images themselves live outside 'data')
         data["keyframe_times"] = [round(t, 2) for t, _ in frames]
     except Exception as e:
         data["errors"]["keyframes"] = str(e)
     data["timings_seconds"]["keyframes"] = round(time.perf_counter() - t0, 3)
+
+    # ── Step 3: Speech to text (faster-whisper) ───────────────────────────────
+    t0 = time.perf_counter()
+    try:
+        from src.asr import transcribe, load_whisper
+
+        model = whisper_model
+        if model is None:
+            model = load_whisper(speech_model_size)
+
+        speech_result = transcribe(model, video_path)
+        data["speech"] = speech_result
+    except Exception as e:
+        data["errors"]["speech"] = str(e)
+    data["timings_seconds"]["speech"] = round(time.perf_counter() - t0, 3)
 
     return {"data": data, "frames": frames}

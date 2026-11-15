@@ -1,6 +1,6 @@
 """
 Reel Info Assistant – main Streamlit app.
-Only talks to src/pipeline.py; never imports video_utils or models directly.
+Only talks to src/pipeline.py; never imports video_utils, asr, or models directly.
 """
 
 import json
@@ -9,7 +9,7 @@ from pathlib import Path
 import cv2
 import streamlit as st
 
-from src.pipeline import analyze_video, save_upload_to_temp
+from src.pipeline import analyze_video, load_whisper_model, save_upload_to_temp
 
 # ── Page config ──────────────────────────────────────────────────────────────
 st.set_page_config(
@@ -21,6 +21,14 @@ st.set_page_config(
 st.title("🎬 Reel Info Assistant")
 st.caption("Upload a short reel and find out what it's about, what's true, and what might be manipulated.")
 
+
+# ── Lazy-load heavy model once with st.cache_resource ────────────────────────
+@st.cache_resource(show_spinner=False)
+def get_speech_model(model_size: str):
+    """Cached loader for Whisper speech recognition model."""
+    return load_whisper_model(model_size)
+
+
 # ── Sidebar ──────────────────────────────────────────────────────────────────
 with st.sidebar:
     st.header("⚙️ Settings")
@@ -31,6 +39,14 @@ with st.sidebar:
         value=8,
         help="How many representative frames to extract from the video.",
     )
+
+    speech_model_size = st.selectbox(
+        "Speech model",
+        options=["tiny", "base", "small"],
+        index=1,
+        help="Try small for Hindi/Hinglish",
+    )
+    st.caption("ℹ️ First run downloads the model (about 150 MB for base) and needs internet.")
 
 # ── File uploader ─────────────────────────────────────────────────────────────
 uploaded = st.file_uploader(
@@ -44,11 +60,23 @@ if uploaded:
 
 # ── Analyze button ────────────────────────────────────────────────────────────
 if uploaded and st.button("Analyze", type="primary"):
-    # Save the upload to a temp file (deleted when we're done)
+    # Save the upload to a temp file (deleted when analysis finishes)
     tmp_path = save_upload_to_temp(uploaded)
     try:
-        with st.spinner("Analysing video…"):
-            result = analyze_video(tmp_path, max_frames=max_frames)
+        # Load the speech model (cached)
+        with st.spinner(f"Loading '{speech_model_size}' speech model (first run downloads ~150 MB)..."):
+            try:
+                whisper_model = get_speech_model(speech_model_size)
+            except Exception as e:
+                whisper_model = None
+
+        with st.spinner("Analysing video (frames + speech)..."):
+            result = analyze_video(
+                tmp_path,
+                max_frames=max_frames,
+                whisper_model=whisper_model,
+                speech_model_size=speech_model_size,
+            )
     finally:
         # Never keep uploaded files permanently
         try:
@@ -66,7 +94,7 @@ if "result" in st.session_state:
     data = result["data"]
     frames = result["frames"]   # list of (time_seconds, bgr_image)
 
-    # Show any pipeline errors as warnings (don't crash the page)
+    # Show any pipeline errors as warnings (never crash the page)
     for step, msg in data.get("errors", {}).items():
         st.warning(f"⚠️ {step}: {msg}")
 
@@ -81,6 +109,7 @@ if "result" in st.session_state:
     # ── Tab 1: Signals ────────────────────────────────────────────────────────
     with tab1:
         info = data.get("video_info", {})
+        speech = data.get("speech", {})
 
         # Length and size metrics
         col_len, col_size, col_res, col_frames = st.columns(4)
@@ -92,10 +121,10 @@ if "result" in st.session_state:
         col_frames.metric("🎞 Keyframes", len(frames))
 
         st.divider()
-        st.subheader("🖼 Keyframes")
 
+        # ── Keyframes grid ────────────────────────────────────────────────────
+        st.subheader("🖼 Keyframes")
         if frames:
-            # Show frames in a 4-column grid
             cols = st.columns(4)
             for i, (t, bgr) in enumerate(frames):
                 # OpenCV uses BGR; Streamlit needs RGB
@@ -110,12 +139,39 @@ if "result" in st.session_state:
 
         st.divider()
 
+        # ── Speech to Text section ────────────────────────────────────────────
+        st.subheader("🗣️ Speech Transcript")
+
+        lang = speech.get("language", "unknown")
+        prob = speech.get("language_probability", 0.0)
+        transcript_text = speech.get("text", "").strip()
+
+        col_lang, _ = st.columns([2, 2])
+        col_lang.markdown(f"**Detected language:** `{lang}` (confidence: {prob * 100:.0f}%)")
+
+        st.markdown("**What was said:**")
+        if transcript_text:
+            st.info(transcript_text)
+        else:
+            st.write("*(No speech detected)*")
+
+        # Timestamped segments expander
+        with st.expander("⏱ Timestamped segments"):
+            segments = speech.get("segments", [])
+            if segments:
+                for seg in segments:
+                    st.write(f"**[{seg['start']:.1f}s – {seg['end']:.1f}s]**: {seg['text']}")
+            else:
+                st.caption("No segments available.")
+
+        st.divider()
+
         # Timing info (useful for debugging / college report)
         with st.expander("⏱ Pipeline timings"):
             for step, secs in data.get("timings_seconds", {}).items():
                 st.write(f"**{step}**: {secs} s")
 
-        # JSON download button (frames are numpy arrays – omitted from json data)
+        # JSON download button (frames are numpy arrays – stripped before saving)
         json_data = json.dumps(data, indent=2, default=str)
         st.download_button(
             label="⬇️ Download results (JSON)",
