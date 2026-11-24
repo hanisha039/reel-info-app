@@ -7,10 +7,27 @@ import sys
 from pathlib import Path
 
 # Add project root directory to sys.path so 'src' can always be imported
-# regardless of what current working directory the script is launched from.
 ROOT_DIR = Path(__file__).resolve().parent
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
+
+# If user accidentally runs `python app.py` instead of `streamlit run app.py`,
+# redirect immediately without running Streamlit code in bare Python mode:
+if __name__ == "__main__":
+    try:
+        from streamlit.runtime import exists
+        if not exists():
+            import subprocess
+            cmd = [
+                sys.executable,
+                "-m",
+                "streamlit",
+                "run",
+                str(Path(__file__).resolve()),
+            ]
+            sys.exit(subprocess.call(cmd))
+    except Exception:
+        pass
 
 import json
 import cv2
@@ -283,12 +300,3 @@ if "result" in st.session_state:
 
     with tab4:
         st.info("🚧 Coming soon – we'll flag signs of deepfakes or out-of-context video.")
-
-
-# ── Allow running directly with `python app.py` ──────────────────────────────
-if __name__ == "__main__":
-    from streamlit.runtime import exists
-    if not exists():
-        import subprocess
-        print("Starting Streamlit app...")
-        subprocess.run([sys.executable, "-m", "streamlit", "run", str(Path(__file__).resolve())])

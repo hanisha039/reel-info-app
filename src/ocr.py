@@ -4,18 +4,30 @@ On-screen text extraction from video keyframes using EasyOCR.
 Extracts visible text and filters results by confidence and length.
 """
 
-from typing import List, Tuple
+from typing import List, Tuple, Optional
+from pathlib import Path
 import numpy as np
 
 
-def load_ocr(languages: tuple = ("en",)):
+def load_ocr(languages: tuple = ("en",), model_storage_directory: Optional[str] = None):
     """
     Lazily loads an EasyOCR Reader instance.
     Runs on CPU with gpu=False as required.
+    Stores model weights inside data/models/easyocr to avoid OS permission issues.
     """
     import easyocr
 
-    return easyocr.Reader(list(languages), gpu=False)
+    if model_storage_directory is None:
+        model_storage_directory = str(
+            Path(__file__).resolve().parent.parent / "data" / "models" / "easyocr"
+        )
+    Path(model_storage_directory).mkdir(parents=True, exist_ok=True)
+
+    return easyocr.Reader(
+        list(languages),
+        gpu=False,
+        model_storage_directory=model_storage_directory,
+    )
 
 
 def read_text_from_frames(

@@ -5,16 +5,29 @@ Extracts audio directly from video files and transcribes speech to text.
 """
 
 from typing import Optional
+from pathlib import Path
 
 
-def load_whisper(model_size: str = "base"):
+def load_whisper(model_size: str = "base", download_root: Optional[str] = None):
     """
     Lazily loads and returns a faster-whisper WhisperModel instance.
     Runs on CPU with int8 quantization for lightweight and fast execution.
+    Stores weights in data/models/whisper to avoid OS permission issues.
     """
     from faster_whisper import WhisperModel
 
-    return WhisperModel(model_size, device="cpu", compute_type="int8")
+    if download_root is None:
+        download_root = str(
+            Path(__file__).resolve().parent.parent / "data" / "models" / "whisper"
+        )
+    Path(download_root).mkdir(parents=True, exist_ok=True)
+
+    return WhisperModel(
+        model_size,
+        device="cpu",
+        compute_type="int8",
+        download_root=download_root,
+    )
 
 
 def transcribe(model, video_path: str, language: Optional[str] = None) -> dict:
