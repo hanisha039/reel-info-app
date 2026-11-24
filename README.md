@@ -1,16 +1,143 @@
 # Reel Info Assistant
 
-A Streamlit web app that analyses short reels/videos and tells you:
-1. **Signals** – keyframes, speech transcript, on-screen text
-2. **What is this?** – the movie / show / anime the reel is about
-3. **Is it accurate?** – factual claims checked against trusted sources
-4. **Manipulation check** – signs of deepfake or out-of-context video
+**Reel Info Assistant** is an end-to-end multimodal Machine Learning pipeline and Streamlit web application designed for analyzing short-form videos (Instagram Reels, YouTube Shorts, TikToks). 
 
-## Setup
-```bash
-python -m venv .venv
-.venv\Scripts\python -m pip install -r requirements.txt
-copy .env.example .env   # then fill in your API keys
-.venv\Scripts\python -m streamlit run app.py
+It automatically extracts, decodes, and summarizes the core signals present in video content:
+1. **Visual Keyframes**: Identifies major scene transitions and extracts representative snapshot frames.
+2. **Speech-to-Text (ASR)**: Transcribes spoken dialogue with timestamps using `faster-whisper`.
+3. **On-Screen Text (OCR)**: Detects, reads, and deduplicates captions, titles, and text overlays across frames using `EasyOCR`.
+4. *(Upcoming)* **Entity Identification**: Determines the subject (movie, TV show, anime, book, or product) even if unnamed.
+5. *(Upcoming)* **Fact-Checking & Manipulation Analysis**: Cross-verifies factual claims and flags indicators of synthetic manipulation or missing context.
+
+---
+
+## Windows Setup from Zero (Step-by-Step)
+
+This guide takes you from a clean Windows machine with Python 3.12 installed to running the app.
+
+### 1. Prerequisites
+- **OS**: Windows 10 or Windows 11 (64-bit).
+- **Python**: [Python 3.12](https://www.python.org/downloads/) (ensure **"Add python.exe to PATH"** was checked during installation).
+- **Git**: [Git for Windows](https://git-scm.com/) (optional, if cloning the repo).
+
+### 2. Clone or Open the Project
+Open **PowerShell** or **Command Prompt** and navigate to your project folder:
+```powershell
+cd c:\reel-info-app
 ```
 
+### 3. Create a Virtual Environment
+Isolate project dependencies by creating a Python 3.12 virtual environment named `.venv`:
+```powershell
+python -m venv .venv
+```
+
+### 4. Activate the Virtual Environment
+- **PowerShell**:
+  ```powershell
+  .venv\Scripts\Activate.ps1
+  ```
+  *(If PowerShell displays an `Execution_Policies` restriction, run `Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned` first).*
+- **Command Prompt (cmd)**:
+  ```cmd
+  .venv\Scripts\activate.bat
+  ```
+
+### 5. Install Dependencies
+Upgrade `pip` and install all required packages:
+```powershell
+.venv\Scripts\python -m pip install --upgrade pip
+.venv\Scripts\python -m pip install -r requirements.txt
+```
+> [!NOTE]
+> `requirements.txt` pins `av<19` (specifically `av==18.1.0`) to maintain full compatibility with `faster-whisper`, and uses `opencv-python-headless` to prevent GUI library conflicts on headless servers.
+
+### 6. Configure Environment Variables
+Copy the example environment file to `.env`:
+```powershell
+copy .env.example .env
+```
+*(No external API keys are required for the initial multimodal signals stage; models run locally).*
+
+### 7. Run Unit Tests
+Verify that all unit tests pass:
+```powershell
+.venv\Scripts\python -m pytest tests/ -v
+```
+
+### 8. Start the Streamlit Application
+Launch the web interface:
+```powershell
+.venv\Scripts\python -m streamlit run app.py
+```
+Or simply run:
+```powershell
+.venv\Scripts\python app.py
+```
+*(The app includes a built-in launcher that automatically redirects to `streamlit run` if invoked with bare Python).*
+
+Open your browser to: **`http://localhost:8501`**
+
+---
+
+## How to Use the App
+
+1. **Adjust Pipeline Settings (Sidebar)**:
+   - **Speech Recognition (ASR)**: Choose a Whisper model size (`tiny` for fastest CPU execution, `base` for balanced quality) and select the spoken language (Auto-detect, Indian languages, or Foreign languages).
+   - **Text Recognition (OCR)**: Select the script/language family for on-screen text overlays (English, Indian scripts, or Foreign scripts).
+   - **Visual Keyframes**: Adjust the slider for the maximum number of keyframes extracted (default: 4).
+2. **Upload a Reel**:
+   - Click **"Browse files"** or drag-and-drop a vertical video (`.mp4`, `.mov`, `.avi`, or `.mkv`).
+   - A synthetic sample video is provided at `sample_videos/test_clip.mp4` for immediate testing.
+3. **Inspect Video Info**:
+   - The app displays an embedded video player alongside resolution, frame rate, duration, and file size.
+4. **Click "Analyze Reel"**:
+   - The pipeline processes visual scenes, extracts audio speech, and reads text overlays.
+5. **View Extracted Signals**:
+   - **Keyframes Tab**: Shows visual scene changes with timestamp tags.
+   - **Speech Transcript Tab**: Full spoken text, detected language, and segmented timestamp timeline.
+   - **On-Screen Text Tab**: Unique text phrases recognized across video frames with confidence scores.
+
+---
+
+## Folder Map
+
+```text
+reel-info-app/
+├── app.py                      # Streamlit user interface and interactive dashboard
+├── requirements.txt            # Python dependencies (pinned av<19, opencv-headless)
+├── .env.example                # Template for environment variables and future API keys
+├── .gitignore                  # Git ignore rules (ignores .venv/, data/, models/, caches)
+├── PROJECT_CONTEXT.md          # Architectural constraints and project guidelines
+├── README.md                   # Project documentation and setup guide
+├── CHANGELOG.md                # Tracked changes and release history
+├── src/                        # Core backend ML processing modules
+│   ├── __init__.py
+│   ├── config.py               # Shared constants, paths, and language definitions
+│   ├── video_utils.py          # Video decoding, metadata inspection, and keyframe extraction
+│   ├── asr.py                  # Whisper audio transcription and timeline segmenting
+│   ├── ocr.py                  # EasyOCR text detection, recognition, and deduplication
+│   └── pipeline.py             # Master orchestrator integrating all signal extractors
+├── scripts/                    # Utility and helper scripts
+│   └── make_test_video.py      # Generates sample_videos/test_clip.mp4 synthetically
+├── sample_videos/              # Sample vertical videos for testing
+│   └── test_clip.mp4           # 360x640 H.264 benchmark test reel
+├── tests/                      # Automated unit test suite (pytest)
+│   ├── __init__.py
+│   ├── test_video_utils.py     # Tests for video decoding and keyframe extraction
+│   ├── test_asr.py             # Tests for speech-to-text and audio missing handlers
+│   └── test_ocr.py             # Tests for OCR extraction and pipeline fault tolerance
+└── data/                       # Local data storage (created automatically, gitignored)
+    └── models/                 # Local directory for cached model weights
+        ├── whisper/            # Cached faster-whisper model weights
+        └── easyocr/            # Cached EasyOCR CRAFT and recognition model weights
+```
+
+---
+
+## Known Limits
+
+- **First-run model downloads**: On the very first run, weights for `faster-whisper` and `EasyOCR` detection/recognition networks are downloaded from HuggingFace and PyTorch Hub into `data/models/`. First-run execution will take a couple of minutes depending on network bandwidth; subsequent runs load instantly from local disk.
+- **Short videos work best**: The pipeline is optimized for short-form content (under 60 to 90 seconds). Longer videos consume proportionally higher CPU memory and take longer to analyze.
+- **Local file uploads (No Instagram Scraping)**: Users upload video files directly. The application intentionally does not scrape Instagram, TikTok, or YouTube URLs directly to prevent IP rate-limiting, avoid brittle web scrapers, and comply with platform Terms of Service.
+- **CPU inference speed**: By default, the application runs in `int8` CPU mode so it operates on any standard laptop without requiring an NVIDIA GPU. Larger models (e.g., Whisper `medium` or `large`) will run significantly slower on CPU; `tiny` or `base` is recommended for interactive use.
