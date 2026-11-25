@@ -98,3 +98,19 @@ OCR_LANGUAGES = {
     **OCR_LANGUAGES_FOREIGN,
     **OCR_LANGUAGES_INDIAN,
 }
+
+
+# ── OpenCLIP & Reference Library Settings ───────────────────────────────────
+# Model architecture and pre-trained weights tag
+CLIP_MODEL_NAME = "ViT-B-32"
+CLIP_PRETRAINED_TAG = "laion2b_s34b_b79k"
+
+# Default library paths
+from pathlib import Path
+BASE_DIR = Path(__file__).resolve().parent.parent
+LIBRARY_DIR = BASE_DIR / "data" / "library"
+LIBRARY_IMAGES_DIR = LIBRARY_DIR / "images"
+LIBRARY_TITLES_FILE = LIBRARY_DIR / "titles.json"
+LIBRARY_INDEX_FILE = LIBRARY_DIR / "images.index"
+LIBRARY_IMAGE_META_FILE = LIBRARY_DIR / "image_meta.json"
+

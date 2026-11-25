@@ -141,3 +141,11 @@ reel-info-app/
 - **Short videos work best**: The pipeline is optimized for short-form content (under 60 to 90 seconds). Longer videos consume proportionally higher CPU memory and take longer to analyze.
 - **Local file uploads (No Instagram Scraping)**: Users upload video files directly. The application intentionally does not scrape Instagram, TikTok, or YouTube URLs directly to prevent IP rate-limiting, avoid brittle web scrapers, and comply with platform Terms of Service.
 - **CPU inference speed**: By default, the application runs in `int8` CPU mode so it operates on any standard laptop without requiring an NVIDIA GPU. Larger models (e.g., Whisper `medium` or `large`) will run significantly slower on CPU; `tiny` or `base` is recommended for interactive use.
+
+---
+
+## Attributions & Data Notice
+
+- **TMDB**: This product uses the TMDB API but is not endorsed or certified by TMDB.
+- **Reference Library**: Library images downloaded by `scripts/build_library.py` are strictly stored locally for vector similarity search and entity recognition, and are never committed to version control.
+

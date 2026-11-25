@@ -4,6 +4,9 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+## [0.0.6] - 2026-11-25
+- Task 5: Reference library builder (`scripts/build_library.py`) with TMDB and Jikan/AniList ingestion, image downloader with caching/resuming, OpenCLIP (`ViT-B-32`, `laion2b_s34b_b79k`) embeddings, and FAISS vector index. Added dependencies (`open_clip_torch`, `faiss-cpu`, `requests`, `tqdm`), TMDB attribution in README, and tested `--limit 20`.
+
 ## [0.0.5] - 2026-11-24
 - Task 4: Checkpoint — full test suite verification (9/9 pytest passing), zero-to-hero Windows setup guide, folder map, usage instructions, known limits documentation, and multi-language support (Indian and Foreign languages for ASR and OCR).
 

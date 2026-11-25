@@ -12,4 +12,8 @@ imageio[ffmpeg]
 faster-whisper
 av<19
 easyocr
+open_clip_torch
+faiss-cpu
+requests
+tqdm
 
