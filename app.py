@@ -42,6 +42,7 @@ from src.pipeline import (
     save_upload_to_temp,
     SPEECH_LANGUAGES,
     OCR_LANGUAGES,
+    LANGUAGE_NAME_MAP,
 )
 
 # ── Page config ──────────────────────────────────────────────────────────────
@@ -98,38 +99,45 @@ with st.sidebar:
     )
 
     speech_lang_label = st.selectbox(
-        "Speech language",
+        "Speech language (Whisper)",
         options=list(SPEECH_LANGUAGES.keys()),
         index=0,
-        help="Auto-detect identifies any spoken language automatically. You can also pick a specific Indian or foreign language.",
+        help="Auto-detect automatically identifies any of 99+ spoken languages (English, Hindi, Japanese, Spanish, Korean, Tamil, Telugu, Arabic, etc.). You can also select a specific language to force.",
     )
     speech_language_code = SPEECH_LANGUAGES[speech_lang_label]
     st.caption("ℹ️ First run downloads the speech model (~150 MB for base) and needs internet.")
 
     # ── Task 3: OCR settings ──
-    st.subheader("📝 On-Screen Text (OCR)")
+    st.subheader("📝 On-Screen Text (EasyOCR)")
     ocr_mode = st.radio(
         "OCR Language Mode",
-        options=["🌐 Auto / Common (English + Hindi)", "🎯 Choose Specific Languages"],
+        options=[
+            "🌐 Universal Auto-Detect (All Languages & Scripts)",
+            "🎯 Custom Language Selection",
+        ],
         index=0,
-        help="Auto/Common detects English and Hindi automatically. Choose specific languages to pick from Indian and foreign languages.",
+        help="Universal Auto-Detect runs multi-script OCR to detect text across all Indian, Asian, and Global languages.",
     )
 
-    if ocr_mode == "🌐 Auto / Common (English + Hindi)":
-        ocr_languages = ("en", "hi")
-        st.caption("Using: English (`en`) + Hindi (`hi`)")
+    if ocr_mode == "🌐 Universal Auto-Detect (All Languages & Scripts)":
+        ocr_languages = ("all",)
+        st.caption("Using Universal OCR: detects text across all Latin, Indian (Devanagari, Hindi, etc.), and multi-script languages.")
     else:
-        selected_ocr_labels = st.multiselect(
-            "Select languages to read on screen",
-            options=list(OCR_LANGUAGES.keys()),
-            default=["🌍 English", "🇮🇳 Hindi"],
-            help="Select any combination of Indian and Foreign languages.",
-        )
+        select_all_ocr = st.checkbox("Select all available languages (All Indian & Foreign)", value=False)
+        if select_all_ocr:
+            selected_ocr_labels = list(OCR_LANGUAGES.keys())
+        else:
+            selected_ocr_labels = st.multiselect(
+                "Select languages to read on screen",
+                options=list(OCR_LANGUAGES.keys()),
+                default=["🌍 English", "🇮🇳 Hindi"],
+                help="Select any combination of Indian and Foreign languages. Multi-script combinations are supported seamlessly.",
+            )
         if not selected_ocr_labels:
             selected_ocr_labels = ["🌍 English"]
         ocr_languages = tuple(sorted(set(OCR_LANGUAGES[lbl] for lbl in selected_ocr_labels)))
 
-    st.caption("ℹ️ First run downloads OCR models for selected languages and needs internet.")
+    st.caption("ℹ️ MultiScript OCR aggregates compatible models to recognize text in all selected languages without script conflict.")
 
 # ── File uploader ─────────────────────────────────────────────────────────────
 uploaded = st.file_uploader(
@@ -242,11 +250,12 @@ if "result" in st.session_state:
         # ── Speech to Text section ────────────────────────────────────────────
         st.subheader("🗣️ Speech Transcript")
 
-        lang = speech.get("language", "unknown")
+        lang_code = speech.get("language", "unknown")
+        lang_name = LANGUAGE_NAME_MAP.get(lang_code, lang_code.capitalize() if lang_code != "unknown" else "Unknown")
         prob = speech.get("language_probability", 0.0)
         transcript_text = speech.get("text", "").strip()
 
-        st.markdown(f"**Detected language:** `{lang}` (confidence: {prob * 100:.0f}%)")
+        st.markdown(f"**Detected language:** `{lang_name} ({lang_code})` (confidence: {prob * 100:.0f}%)")
         st.markdown("**What was said:**")
         if transcript_text:
             st.info(transcript_text)

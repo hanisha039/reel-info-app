@@ -105,3 +105,59 @@ def test_ocr_empty_frames():
     result = read_text_from_frames(reader, [])
     assert result["lines"] == []
     assert result["hits"] == []
+
+
+def test_group_languages_by_script():
+    """Verify grouping incompatible languages into separate EasyOCR script groups."""
+    from src.ocr import _group_languages_by_script
+
+    # Mixture of Latin, Devanagari, Japanese, and Korean
+    langs = ("en", "hi", "ja", "ko", "es")
+    groups = _group_languages_by_script(langs)
+
+    # Should split into 4 distinct groups, each paired with English
+    assert len(groups) == 4
+    # All groups must contain 'en'
+    for g in groups:
+        assert "en" in g
+
+    # Devanagari group contains 'hi' and 'en'
+    dev_group = next(g for g in groups if "hi" in g)
+    assert set(dev_group) == {"en", "hi"}
+
+    # Japanese group contains 'ja' and 'en'
+    ja_group = next(g for g in groups if "ja" in g)
+    assert set(ja_group) == {"en", "ja"}
+
+
+def test_multiscript_ocr_reader_aggregates_across_readers():
+    """Verify MultiScriptOCRReader runs multiple sub-readers and merges deduplicated text."""
+    from src.ocr import MultiScriptOCRReader
+
+    class MockSubReader:
+        def __init__(self, text_items):
+            self.text_items = text_items
+
+        def readtext(self, img, **kwargs):
+            return self.text_items
+
+    reader1 = MockSubReader([
+        ([(0, 0), (10, 10)], "ENGLISH TITLE", 0.95),
+        ([(0, 0), (10, 10)], "DUPLICATE WORD", 0.90),
+    ])
+    reader2 = MockSubReader([
+        ([(0, 0), (10, 10)], "हिंदी शीर्षक", 0.98),
+        ([(0, 0), (10, 10)], "duplicate word", 0.85),  # Case-insensitive duplicate
+    ])
+
+    multi_reader = MultiScriptOCRReader([reader1, reader2])
+    fake_img = np.zeros((100, 100, 3), dtype=np.uint8)
+
+    merged = multi_reader.readtext(fake_img)
+    texts = [item[1] for item in merged]
+
+    assert len(texts) == 3
+    assert "ENGLISH TITLE" in texts
+    assert "हिंदी शीर्षक" in texts
+    assert "DUPLICATE WORD" in texts
+

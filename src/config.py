@@ -47,7 +47,7 @@ SPEECH_LANGUAGES_FOREIGN = {
 
 # Unified Speech Language Map for UI selection
 SPEECH_LANGUAGES = {
-    "🌐 Auto-detect (any language automatically)": None,
+    "🌐 Auto-detect (any of 99+ languages automatically)": None,
     **SPEECH_LANGUAGES_INDIAN,
     **SPEECH_LANGUAGES_FOREIGN,
 }
@@ -97,6 +97,47 @@ OCR_LANGUAGES_FOREIGN = {
 OCR_LANGUAGES = {
     **OCR_LANGUAGES_FOREIGN,
     **OCR_LANGUAGES_INDIAN,
+}
+
+# Mapping of language codes to readable names for display
+LANGUAGE_NAME_MAP = {
+    "en": "English",
+    "hi": "Hindi",
+    "es": "Spanish",
+    "fr": "French",
+    "de": "German",
+    "ja": "Japanese",
+    "ko": "Korean",
+    "zh": "Chinese",
+    "ru": "Russian",
+    "ar": "Arabic",
+    "pt": "Portuguese",
+    "it": "Italian",
+    "id": "Indonesian",
+    "tr": "Turkish",
+    "vi": "Vietnamese",
+    "th": "Thai",
+    "nl": "Dutch",
+    "pl": "Polish",
+    "sv": "Swedish",
+    "uk": "Ukrainian",
+    "fa": "Persian",
+    "bn": "Bengali",
+    "ta": "Tamil",
+    "te": "Telugu",
+    "mr": "Marathi",
+    "ur": "Urdu",
+    "gu": "Gujarati",
+    "kn": "Kannada",
+    "ml": "Malayalam",
+    "pa": "Punjabi",
+    "ne": "Nepali",
+    "sa": "Sanskrit",
+    "as": "Assamese",
+    "bho": "Bhojpuri",
+    "mai": "Maithili",
+    "ch_sim": "Chinese (Simplified)",
+    "ch_tra": "Chinese (Traditional)",
 }
 
 

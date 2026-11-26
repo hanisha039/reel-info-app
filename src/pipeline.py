@@ -35,6 +35,7 @@ from src.config import (
     OCR_LANGUAGES,
     OCR_LANGUAGES_INDIAN,
     OCR_LANGUAGES_FOREIGN,
+    LANGUAGE_NAME_MAP,
 )
 
 
