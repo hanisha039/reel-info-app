@@ -240,7 +240,7 @@ if "result" in st.session_state:
                 cols[i % 4].image(
                     rgb,
                     caption=f"t = {t:.1f} s",
-                    use_container_width=True,
+                    width="stretch",
                 )
         else:
             st.info("No keyframes extracted.")
@@ -297,7 +297,7 @@ if "result" in st.session_state:
                     },
                     inplace=True,
                 )
-                st.dataframe(df, use_container_width=True)
+                st.dataframe(df, width="stretch")
             else:
                 st.caption("No text hits detected.")
 
@@ -343,7 +343,7 @@ if "result" in st.session_state:
                     "Matched Keyframes": ", ".join(c.get("matched_frames", [])),
                 })
             df_cand = pd.DataFrame(rows)
-            st.dataframe(df_cand, use_container_width=True, hide_index=True)
+            st.dataframe(df_cand, width="stretch", hide_index=True)
 
             # Details expander for title synopsis and external links
             with st.expander("📖 Top candidate overviews & links"):
