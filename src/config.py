@@ -141,6 +141,38 @@ LANGUAGE_NAME_MAP = {
 }
 
 
+# ── Translation Target Languages ─────────────────────────────────────────────
+TRANSLATION_LANGUAGES = {
+    "🌍 English": "en",
+    "🇮🇳 Hindi (हिंदी)": "hi",
+    "🇮🇳 Bengali (বাংলা)": "bn",
+    "🇮🇳 Tamil (தமிழ்)": "ta",
+    "🇮🇳 Telugu (తెలుగు)": "te",
+    "🇮🇳 Marathi (मराठी)": "mr",
+    "🇮🇳 Gujarati (ગુજરાતી)": "gu",
+    "🇮🇳 Kannada (ಕನ್ನಡ)": "kn",
+    "🇮🇳 Malayalam (മലയാളം)": "ml",
+    "🇮🇳 Punjabi (ਪੰਜਾਬੀ)": "pa",
+    "🇮🇳 Urdu (اردو)": "ur",
+    "🇮🇳 Nepali (नेपाली)": "ne",
+    "🌍 Spanish (Español)": "es",
+    "🌍 French (Français)": "fr",
+    "🌍 German (Deutsch)": "de",
+    "🌍 Japanese (日本語)": "ja",
+    "🌍 Korean (한국어)": "ko",
+    "🌍 Chinese Simplified (简体中文)": "zh-CN",
+    "🌍 Russian (Русский)": "ru",
+    "🌍 Arabic (العربية)": "ar",
+    "🌍 Portuguese (Português)": "pt",
+    "🌍 Italian (Italiano)": "it",
+    "🌍 Indonesian (Bahasa)": "id",
+    "🌍 Turkish (Türkçe)": "tr",
+    "🌍 Vietnamese (Tiếng Việt)": "vi",
+    "🌍 Thai (ไทย)": "th",
+    "🌍 Dutch (Nederlands)": "nl",
+}
+
+
 # ── OpenCLIP & Reference Library Settings ───────────────────────────────────
 # Model architecture and pre-trained weights tag
 CLIP_MODEL_NAME = "ViT-B-32"

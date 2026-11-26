@@ -36,6 +36,7 @@ from src.config import (
     OCR_LANGUAGES_INDIAN,
     OCR_LANGUAGES_FOREIGN,
     LANGUAGE_NAME_MAP,
+    TRANSLATION_LANGUAGES,
 )
 
 
@@ -63,6 +64,18 @@ def load_identify_library():
     return load_library()
 
 
+def translate_text(text: str, target_lang: str = "en") -> str:
+    """Helper to translate text into the user's preferred language."""
+    from src.translator import translate_text as _trans
+    return _trans(text, target_lang=target_lang)
+
+
+def translate_ocr_lines(ocr_data: dict, target_lang: str = "en") -> dict:
+    """Helper to enrich OCR data with translations in the chosen language."""
+    from src.translator import translate_ocr_data as _trans_ocr
+    return _trans_ocr(ocr_data, target_lang=target_lang)
+
+
 def analyze_video(
     video_path: str,
     max_frames: int = 8,
@@ -72,6 +85,7 @@ def analyze_video(
     ocr_reader=None,
     ocr_languages: tuple = ("en",),
     identify_library=None,
+    translate_target_lang: Optional[str] = None,
 ) -> dict:
     """
     Run all analysis steps on the given video file.
@@ -145,6 +159,21 @@ def analyze_video(
     except Exception as e:
         data["errors"]["ocr"] = str(e)
     data["timings_seconds"]["ocr"] = round(time.perf_counter() - t0, 3)
+
+    # ── Step 4b: Translation of on-screen text & speech ──────────────────────
+    if translate_target_lang:
+        t0 = time.perf_counter()
+        try:
+            from src.translator import translate_ocr_data, translate_text
+
+            data["ocr"] = translate_ocr_data(data["ocr"], target_lang=translate_target_lang)
+            speech_text = data.get("speech", {}).get("text", "")
+            if speech_text:
+                data["speech"]["translated_text"] = translate_text(speech_text, target_lang=translate_target_lang)
+                data["speech"]["target_language"] = translate_target_lang
+        except Exception as e:
+            data["errors"]["translation"] = str(e)
+        data["timings_seconds"]["translation"] = round(time.perf_counter() - t0, 3)
 
     # ── Step 5: Visual matching (OpenCLIP + FAISS) ───────────────────────────
     t0 = time.perf_counter()

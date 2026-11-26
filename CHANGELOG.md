@@ -4,6 +4,9 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+## [0.0.8] - 2026-11-26
+- Added on-screen text and speech translation module (`src/translator.py`), supporting automatic translation of scanned video text into 27+ preferred Indian and Foreign languages, with live interactive translation controls in Streamlit Tab 1 and unit tests.
+
 ## [0.0.7] - 2026-11-26
 - Task 6: Visual matching module (`src/identify.py`) with cached library loader, BGR-to-RGB OpenCLIP frame embeddings, and multi-frame FAISS similarity scoring. Integrated into `src/pipeline.py` with fail-safe error handling ("build the library first"), added top-5 candidate table to Streamlit Tab 2, created `scripts/make_clip_from_image.py` generating clean & hard benchmark reels, and added 6 unit tests with fake indices.
 

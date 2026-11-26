@@ -43,6 +43,9 @@ from src.pipeline import (
     SPEECH_LANGUAGES,
     OCR_LANGUAGES,
     LANGUAGE_NAME_MAP,
+    TRANSLATION_LANGUAGES,
+    translate_ocr_lines,
+    translate_text,
 )
 
 # ── Page config ──────────────────────────────────────────────────────────────
@@ -139,6 +142,24 @@ with st.sidebar:
 
     st.caption("ℹ️ MultiScript OCR aggregates compatible models to recognize text in all selected languages without script conflict.")
 
+    # ── Language Translation Settings ──
+    st.subheader("🌐 Instant Translation")
+    enable_translation = st.checkbox(
+        "Translate scanned text to my language",
+        value=True,
+        help="Translates on-screen text and speech into the language you need to understand.",
+    )
+    if enable_translation:
+        target_lang_label = st.selectbox(
+            "Translate text into",
+            options=list(TRANSLATION_LANGUAGES.keys()),
+            index=0,
+            help="Choose your preferred language (e.g. English, Hindi, Spanish, Tamil, Japanese, etc.).",
+        )
+        target_lang_code = TRANSLATION_LANGUAGES[target_lang_label]
+    else:
+        target_lang_code = None
+
 # ── File uploader ─────────────────────────────────────────────────────────────
 uploaded = st.file_uploader(
     "Upload a video (mp4 / mov / mkv / webm)",
@@ -183,6 +204,7 @@ if uploaded and st.button("Analyze", type="primary"):
                 ocr_reader=ocr_reader,
                 ocr_languages=ocr_languages,
                 identify_library=identify_lib,
+                translate_target_lang=target_lang_code,
             )
     finally:
         # Never keep uploaded files permanently
@@ -259,6 +281,10 @@ if "result" in st.session_state:
         st.markdown("**What was said:**")
         if transcript_text:
             st.info(transcript_text)
+            if speech.get("translated_text") and speech.get("translated_text") != transcript_text:
+                target_code = speech.get("target_language", "translation")
+                st.markdown(f"**Translated Speech (`{target_code}`):**")
+                st.success(speech.get("translated_text"))
         else:
             st.write("*(No speech detected)*")
 
@@ -278,10 +304,40 @@ if "result" in st.session_state:
 
         ocr_lines = ocr_data.get("lines", [])
         ocr_hits = ocr_data.get("hits", [])
+        translated_lines = ocr_data.get("translated_lines", [])
 
         if ocr_lines:
-            for line in ocr_lines:
-                st.markdown(f"- **{line}**")
+            if translated_lines:
+                trans_lang = ocr_data.get("target_language", "en")
+                st.markdown(f"**Scanned Text & Translation (`{trans_lang}`):**")
+                trans_rows = []
+                for item in translated_lines:
+                    orig = item.get("original", "")
+                    trans = item.get("translated", "")
+                    trans_rows.append({
+                        "Original Text on Screen": orig,
+                        f"Translation ({trans_lang})": trans,
+                    })
+                df_trans = pd.DataFrame(trans_rows)
+                st.dataframe(df_trans, width="stretch", hide_index=True)
+            else:
+                for line in ocr_lines:
+                    st.markdown(f"- **{line}**")
+
+            # On-the-fly translation selector
+            with st.expander("🌐 Translate to another language instantly"):
+                new_lang_label = st.selectbox(
+                    "Select language to translate scanned text into:",
+                    options=list(TRANSLATION_LANGUAGES.keys()),
+                    key="tab1_translate_select",
+                )
+                new_lang_code = TRANSLATION_LANGUAGES[new_lang_label]
+                if st.button("Translate Text Now", key="tab1_translate_btn"):
+                    with st.spinner(f"Translating to {new_lang_label}..."):
+                        updated_ocr = translate_ocr_lines(ocr_data, target_lang=new_lang_code)
+                        data["ocr"] = updated_ocr
+                        st.session_state["result"]["data"]["ocr"] = updated_ocr
+                        st.rerun()
         else:
             st.write("*(No text detected on screen)*")
 
