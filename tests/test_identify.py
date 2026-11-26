@@ -210,3 +210,58 @@ def test_pipeline_missing_library_does_not_crash(tmp_path, monkeypatch):
     assert data["visual_candidates"] == []
     # Keyframe extraction should still have succeeded
     assert len(data.get("keyframe_times", [])) > 0
+
+
+def test_clean_and_hard_clips_rank_in_top_5():
+    """
+    CHECK: Verify that a clip made from a library image ranks that title in the top 5,
+    both for the clean version and the harder (cropped/darkened/overlaid) version.
+    """
+    clean_clip = Path("sample_videos/test_clip_clean.mp4")
+    hard_clip = Path("sample_videos/test_clip_hard.mp4")
+
+    if not clean_clip.exists() or not hard_clip.exists():
+        pytest.skip("Test clips not generated yet")
+
+    # Use lightweight mock for speech and OCR so this test runs fast
+    class MockWhisper:
+        def transcribe(self, path, **kwargs):
+            return [], MagicMock(language="unknown", language_probability=0.0)
+
+    class MockOCR:
+        def readtext(self, img, **kwargs):
+            return []
+
+    mock_w = MockWhisper()
+    mock_o = MockOCR()
+
+    # 1. Test clean clip
+    res_clean = analyze_video(
+        str(clean_clip),
+        max_frames=2,
+        whisper_model=mock_w,
+        ocr_reader=mock_o,
+    )
+    clean_candidates = res_clean["data"]["visual_candidates"]
+    assert len(clean_candidates) > 0
+    top_clean_titles = [c["title"] for c in clean_candidates[:5]]
+    assert "The Extra’s Academy Survival Guide" in top_clean_titles
+    # Clean version matches at Rank 1 with high confidence
+    assert clean_candidates[0]["title"] == "The Extra’s Academy Survival Guide"
+    assert clean_candidates[0]["visual_score"] > 0.85
+
+    # 2. Test harder clip (cropped, darker, caption overlay)
+    res_hard = analyze_video(
+        str(hard_clip),
+        max_frames=2,
+        whisper_model=mock_w,
+        ocr_reader=mock_o,
+    )
+    hard_candidates = res_hard["data"]["visual_candidates"]
+    assert len(hard_candidates) > 0
+    top_hard_titles = [c["title"] for c in hard_candidates[:5]]
+    assert "The Extra’s Academy Survival Guide" in top_hard_titles
+    # Harder version also matches at Rank 1
+    assert hard_candidates[0]["title"] == "The Extra’s Academy Survival Guide"
+    assert hard_candidates[0]["visual_score"] > 0.65
+
