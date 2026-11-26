@@ -4,6 +4,9 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+## [0.0.9] - 2026-11-26
+- Task 7: Complete multimodal identification pipeline ("What is this?"): added `text_candidates` in `src/identify.py` with rapidfuzz fuzzy matching against reference library titles/alt-titles, query phrase extraction (hashtags, handles, quotes, OCR lines), and cached external searches (Wikipedia, TMDB, Jikan/AniList) in `data/cache/external_search.json`. Implemented `combine()` with configurable visual/text weights and multimodal agreement bonus, returning confidence labels (High/Medium/Low/Not sure) and evidence 'why' strings. Created `src/llm.py` with official Google Gemini Python SDK (`google-genai`, `gemini-2.5-flash`) for optional AI re-ranking. Upgraded Streamlit Tab 2 with rich result cards, uncertain guess fallback banner, scoring expander, and sidebar Gemini toggle. Added 6 unit tests with full network and SDK mocking (33/33 total tests passing).
+
 ## [0.0.8] - 2026-11-26
 - Added on-screen text and speech translation module (`src/translator.py`), supporting automatic translation of scanned video text into 27+ preferred Indian and Foreign languages, with live interactive translation controls in Streamlit Tab 1 and unit tests.
 

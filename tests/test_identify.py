@@ -265,3 +265,330 @@ def test_clean_and_hard_clips_rank_in_top_5():
     assert hard_candidates[0]["title"] == "The Extra’s Academy Survival Guide"
     assert hard_candidates[0]["visual_score"] > 0.65
 
+
+
+# ── Task 7 Unit Tests (Text Clues, Multimodal Fusion & Gemini LLM) ───────────
+
+from src.identify import (
+    extract_promising_phrases,
+    text_candidates,
+    combine,
+)
+from src.llm import (
+    rerank_candidates_with_gemini,
+    get_gemini_api_key,
+)
+
+
+def test_extract_promising_phrases():
+    """Verify phrase extraction from OCR lines, hashtags, quotes, and transcript."""
+    ocr_lines = [
+        "NEW EPISODE AVAILABLE",
+        "#SoloLeveling",
+        "Watch \"Attack on Titan\" now",
+        "@anime_hub",
+        "12345",  # pure number, should be excluded
+    ]
+    transcript = "Check out this incredible scene from Jujutsu Kaisen where Gojo fights."
+
+    phrases = extract_promising_phrases(ocr_lines, transcript)
+
+    # Verify hashtags (both split and clean)
+    assert any("Solo Leveling" in p or "SoloLeveling" in p for p in phrases)
+    # Verify quotes
+    assert any("Attack on Titan" in p for p in phrases)
+    # Verify handles
+    assert any("anime_hub" in p or "anime hub" in p for p in phrases)
+    # Verify OCR lines
+    assert any("NEW EPISODE AVAILABLE" in p for p in phrases)
+    # Verify transcript capitalized sequence
+    assert any("Jujutsu Kaisen" in p for p in phrases)
+    # Pure numbers must be excluded
+    assert "12345" not in phrases
+
+
+def test_text_candidates_fuzzy_matching():
+    """Verify rapidfuzz matching against library titles and alt_titles."""
+    fake_titles = {
+        "m1": {
+            "id": "m1",
+            "title": "Attack on Titan",
+            "alt_titles": ["Shingeki no Kyojin"],
+            "type": "anime",
+            "year": "2013",
+            "url": "https://example.com/aot",
+            "image_files": ["data/library/images/aot.jpg"],
+        },
+        "m2": {
+            "id": "m2",
+            "title": "Solo Leveling",
+            "alt_titles": ["Na Honjaman Rebeleop"],
+            "type": "manhwa",
+            "year": "2018",
+            "url": "https://example.com/sl",
+            "image_files": ["data/library/images/sl.jpg"],
+        },
+        "m3": {
+            "id": "m3",
+            "title": "Inception",
+            "alt_titles": [],
+            "type": "movie",
+            "year": "2010",
+            "url": "https://example.com/inc",
+            "image_files": [],
+        },
+    }
+
+    # Test exact and partial fuzzy match from OCR lines
+    ocr_lines = ["SOLO LEVELING CHAPTER 100", "RECOMMENDED MANHWA"]
+    transcript = "Today we discuss Shingeki no Kyojin and why it is a masterpiece."
+
+    candidates = text_candidates(
+        ocr_lines=ocr_lines,
+        transcript=transcript,
+        library_titles=fake_titles,
+        max_queries=0,  # disable external network search
+    )
+
+    assert len(candidates) >= 2
+    matched_ids = [c["title_id"] for c in candidates]
+
+    # m2 (Solo Leveling) matched from OCR
+    assert "m2" in matched_ids
+    sl_cand = next(c for c in candidates if c["title_id"] == "m2")
+    assert sl_cand["title"] == "Solo Leveling"
+    assert sl_cand["text_score"] >= 0.80
+    assert sl_cand["poster"] == "data/library/images/sl.jpg"
+
+    # m1 (Attack on Titan) matched via alt_title "Shingeki no Kyojin" from transcript
+    assert "m1" in matched_ids
+    aot_cand = next(c for c in candidates if c["title_id"] == "m1")
+    assert aot_cand["title"] == "Attack on Titan"
+    assert aot_cand["text_score"] >= 0.85
+
+
+def test_combine_multimodal_scoring_and_confidence():
+    """Verify combine multimodal scoring, bonus application, confidence tiers, and why strings."""
+    visual_cands = [
+        {
+            "title_id": "t1",
+            "title": "Solo Leveling",
+            "type": "manhwa",
+            "year": "2018",
+            "visual_score": 0.80,
+            "matched_frames": ["1.0s", "3.0s"],
+            "url": "https://example.com/sl",
+        },
+        {
+            "title_id": "t2",
+            "title": "Inception",
+            "type": "movie",
+            "year": "2010",
+            "visual_score": 0.70,
+            "matched_frames": ["2.0s"],
+            "url": "https://example.com/inc",
+        },
+    ]
+
+    text_cands = [
+        {
+            "title_id": "t1",
+            "title": "Solo Leveling",
+            "type": "manhwa",
+            "year": "2018",
+            "text_score": 0.90,
+            "matched_phrase": "Solo Leveling",
+            "source": "library",
+            "url": "https://example.com/sl",
+        },
+        {
+            "title_id": "t3",
+            "title": "Attack on Titan",
+            "type": "anime",
+            "year": "2013",
+            "text_score": 0.85,
+            "matched_phrase": "Attack on Titan",
+            "source": "library",
+            "url": "https://example.com/aot",
+        },
+        {
+            "title_id": "t4",
+            "title": "Obscure Indie Short",
+            "type": "movie",
+            "year": "2024",
+            "text_score": 0.25,
+            "matched_phrase": "Indie",
+            "source": "text",
+        },
+    ]
+
+    combined = combine(visual_cands, text_cands, top_k=5)
+
+    assert len(combined) == 4
+    # t1 (Solo Leveling) has both visual (0.80) and text (0.90)
+    # final_score = 0.55 * 0.80 + 0.45 * 0.90 + 0.10 (multimodal bonus) = 0.44 + 0.405 + 0.10 = 0.945
+    t1 = combined[0]
+    assert t1["title_id"] == "t1"
+    assert t1["title"] == "Solo Leveling"
+    assert t1["final_score"] == 0.945
+    assert t1["confidence"] == "High"
+    assert "Solo Leveling" in t1["why"]
+    assert "1.0s, 3.0s" in t1["why"]
+    assert "Multimodal bonus" in t1["why"]
+
+    # Inception: visual only (0.55 * 0.70 = 0.385) -> Low confidence
+    inc = next(c for c in combined if c["title_id"] == "t2")
+    assert inc["final_score"] == 0.385
+    assert inc["confidence"] == "Low"
+    assert "visual" in inc["why"].lower()
+
+    # Attack on Titan: text only (0.45 * 0.85 = 0.3825) -> Low confidence
+    aot = next(c for c in combined if c["title_id"] == "t3")
+    assert aot["final_score"] == 0.3825
+    assert aot["confidence"] == "Low"
+    assert "text" in aot["why"].lower()
+
+    # Obscure: weak text only (0.45 * 0.25 = 0.1125) -> Not sure confidence
+    obs = next(c for c in combined if c["title_id"] == "t4")
+    assert obs["final_score"] == 0.1125
+    assert obs["confidence"] == "Not sure"
+
+
+def test_combine_empty_candidates():
+    """Verify combine handles empty inputs safely without crashing."""
+    assert combine([], []) == []
+
+
+def test_text_candidates_mock_external_search(monkeypatch, tmp_path):
+    """Verify external search queries (Wikipedia, TMDB, Jikan) are called and results cached."""
+    # Mock requests.get
+    def mock_requests_get(url, **kwargs):
+        mock_resp = MagicMock()
+        mock_resp.status_code = 200
+        if "wikipedia" in url:
+            mock_resp.json.return_value = [
+                "Solo",
+                ["Solo: A Star Wars Story"],
+                ["A 2018 space western film"],
+                ["https://en.wikipedia.org/wiki/Solo:_A_Star_Wars_Story"],
+            ]
+        elif "api.tmdb.org" in url:
+            mock_resp.json.return_value = {
+                "results": [
+                    {
+                        "id": 348350,
+                        "title": "Solo: A Star Wars Story",
+                        "media_type": "movie",
+                        "release_date": "2018-05-25",
+                        "overview": "Through a series of daring escapades...",
+                        "poster_path": "/4o0Lv769f3Z0yG4pYlX2f2Vf8.jpg",
+                    }
+                ]
+            }
+        elif "api.jikan.moe" in url:
+            mock_resp.json.return_value = {"data": []}
+        else:
+            mock_resp.json.return_value = {}
+        return mock_resp
+
+    import requests
+    monkeypatch.setattr(requests, "get", mock_requests_get)
+
+    # Use temporary cache file
+    import src.identify
+    fake_cache_file = tmp_path / "test_search_cache.json"
+    monkeypatch.setattr(src.identify, "SEARCH_CACHE_FILE", fake_cache_file)
+    monkeypatch.setattr(src.identify, "CACHE_DIR", tmp_path)
+
+    ocr_lines = ["#Solo"]
+    candidates = text_candidates(
+        ocr_lines=ocr_lines,
+        transcript="",
+        library_titles={},  # library has no matches, forces external query
+        max_queries=1,
+        tmdb_api_key="fake_key_123",
+    )
+
+    assert len(candidates) > 0
+    top_cand = candidates[0]
+    assert "Solo" in top_cand["title"]
+    assert top_cand["source"] in ("wikipedia", "tmdb")
+    assert top_cand["text_score"] >= 0.60
+
+    # Verify cache file was written to disk
+    assert fake_cache_file.exists()
+
+
+def test_gemini_llm_rerank_no_key(monkeypatch):
+    """Verify rerank_candidates_with_gemini returns None when GEMINI_API_KEY is not set."""
+    monkeypatch.setenv("GEMINI_API_KEY", "")
+    res = rerank_candidates_with_gemini(
+        candidates=[{"title": "Test Title", "final_score": 0.8}],
+        transcript="Test transcript",
+        ocr_lines=["Test OCR"],
+        api_key=None,
+    )
+    assert res is None
+
+
+def test_gemini_llm_rerank_with_mock_client(monkeypatch):
+    """Verify rerank_candidates_with_gemini correctly interacts with the Gemini SDK."""
+    monkeypatch.setenv("GEMINI_API_KEY", "mock_key_abc")
+
+    # Mock google.genai.Client and models.generate_content
+    mock_client = MagicMock()
+    mock_response = MagicMock()
+    mock_response.text = '{"best_title": "Solo Leveling", "confidence": "High", "reason": "Solo Leveling is clearly mentioned in OCR and speech.", "is_in_candidates": true}'
+    mock_client.models.generate_content.return_value = mock_response
+
+    class MockGenAIModule:
+        def Client(self, api_key):
+            return mock_client
+
+    import sys
+    monkeypatch.setitem(sys.modules, "google.genai", MagicMock())
+    import google
+    google.genai = MockGenAIModule()
+
+    candidates = [
+        {"title": "Solo Leveling", "year": "2018", "type": "manhwa", "final_score": 0.95, "why": "text match"}
+    ]
+    result = rerank_candidates_with_gemini(
+        candidates=candidates,
+        transcript="Solo Leveling anime episode 1",
+        ocr_lines=["SOLO LEVELING"],
+        api_key="mock_key_abc",
+    )
+
+    assert result is not None
+    assert result["best_title"] == "Solo Leveling"
+    assert result["confidence"] == "High"
+    assert "Solo Leveling" in result["reason"]
+    assert result["is_in_candidates"] is True
+
+
+def test_gemini_llm_rerank_handles_api_exception(monkeypatch):
+    """Verify rerank_candidates_with_gemini fails gracefully when Gemini API throws an error."""
+    monkeypatch.setenv("GEMINI_API_KEY", "mock_key_abc")
+
+    mock_client = MagicMock()
+    mock_client.models.generate_content.side_effect = RuntimeError("Quota exceeded or network down")
+
+    class MockGenAIModule:
+        def Client(self, api_key):
+            return mock_client
+
+    import google
+    google.genai = MockGenAIModule()
+
+    candidates = [{"title": "Test", "final_score": 0.5}]
+    result = rerank_candidates_with_gemini(
+        candidates=candidates,
+        transcript="",
+        ocr_lines=[],
+        api_key="mock_key_abc",
+    )
+
+    # Must return dict with status failed or error, never crash
+    assert result is not None
+    assert "error" in result or result.get("status") == "failed"

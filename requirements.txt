@@ -16,4 +16,6 @@ open_clip_torch
 faiss-cpu
 requests
 tqdm
+rapidfuzz
+google-genai
 

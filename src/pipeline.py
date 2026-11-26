@@ -17,7 +17,16 @@ Result shape:
           "lines": ["TOP 3 REASONS", "EPISODE 1 IS FREE"],
           "hits": [{"time": 3.0, "text": "Top 3 reasons", "confidence": 0.92}]
       },
-      "timings_seconds": {"video_info": 0.01, "keyframes": 0.12, "speech": 1.2, "ocr": 0.8},
+      "visual_candidates": [...],
+      "text_candidates": [...],
+      "combined_candidates": [...],
+      "identification": {
+          "status": "ok",
+          "top_candidate": {...},
+          "combined_candidates": [...],
+          "llm_rerank": {...} or None
+      },
+      "timings_seconds": {"video_info": 0.01, "keyframes": 0.12, "speech": 1.2, "ocr": 0.8, ...},
       "errors": {}
   },
   "frames": [(time_float, bgr_numpy_array), ...]
@@ -25,7 +34,7 @@ Result shape:
 """
 
 import time
-from typing import Optional
+from typing import Optional, List, Dict, Any
 
 # Re-export language configurations so app.py only talks to src.pipeline
 from src.config import (
@@ -76,6 +85,28 @@ def translate_ocr_lines(ocr_data: dict, target_lang: str = "en") -> dict:
     return _trans_ocr(ocr_data, target_lang=target_lang)
 
 
+def check_has_gemini_key() -> bool:
+    """Check if a valid GEMINI_API_KEY is configured."""
+    from src.llm import get_gemini_api_key
+    return get_gemini_api_key() is not None
+
+
+def rerank_with_llm(
+    candidates: List[Dict[str, Any]],
+    transcript: str,
+    ocr_lines: List[str],
+    api_key: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    """Standalone helper to perform LLM re-ranking on candidates."""
+    from src.llm import rerank_candidates_with_gemini
+    return rerank_candidates_with_gemini(
+        candidates=candidates,
+        transcript=transcript,
+        ocr_lines=ocr_lines,
+        api_key=api_key,
+    )
+
+
 def analyze_video(
     video_path: str,
     max_frames: int = 8,
@@ -86,6 +117,8 @@ def analyze_video(
     ocr_languages: tuple = ("en",),
     identify_library=None,
     translate_target_lang: Optional[str] = None,
+    enable_llm_rerank: bool = False,
+    gemini_api_key: Optional[str] = None,
 ) -> dict:
     """
     Run all analysis steps on the given video file.
@@ -110,6 +143,16 @@ def analyze_video(
         },
         "visual_candidates": [],
         "visual_status": "ok",
+        "text_candidates": [],
+        "combined_candidates": [],
+        "identification": {
+            "status": "ok",
+            "top_candidate": None,
+            "combined_candidates": [],
+            "visual_candidates": [],
+            "text_candidates": [],
+            "llm_rerank": None,
+        },
     }
 
     frames = []
@@ -203,5 +246,52 @@ def analyze_video(
         data["errors"]["visual_matching"] = str(e)
     data["timings_seconds"]["visual_matching"] = round(time.perf_counter() - t0, 3)
 
-    return {"data": data, "frames": frames}
+    # ── Step 6: Text Clues & Multimodal Fusion (What is this?) ────────────────
+    t0 = time.perf_counter()
+    try:
+        from src.identify import text_candidates, combine
 
+        ocr_lines = data.get("ocr", {}).get("lines", [])
+        transcript = data.get("speech", {}).get("text", "")
+        visual_cand = data.get("visual_candidates", [])
+
+        # Extract candidates from OCR lines and speech transcript
+        text_cand = text_candidates(ocr_lines=ocr_lines, transcript=transcript)
+        data["text_candidates"] = text_cand
+
+        # Multimodal fusion of visual and text evidence
+        combined = combine(visual_candidates=visual_cand, text_candidates=text_cand)
+        data["combined_candidates"] = combined
+
+        llm_verdict = None
+        if enable_llm_rerank:
+            from src.llm import rerank_candidates_with_gemini
+            llm_verdict = rerank_candidates_with_gemini(
+                candidates=combined,
+                transcript=transcript,
+                ocr_lines=ocr_lines,
+                api_key=gemini_api_key,
+            )
+
+        data["identification"] = {
+            "status": "ok",
+            "top_candidate": combined[0] if combined else None,
+            "combined_candidates": combined,
+            "visual_candidates": visual_cand,
+            "text_candidates": text_cand,
+            "llm_rerank": llm_verdict,
+        }
+    except Exception as e:
+        data["errors"]["identification"] = str(e)
+        data["combined_candidates"] = data.get("visual_candidates", [])
+        data["identification"] = {
+            "status": f"Identification error: {str(e)}",
+            "top_candidate": data.get("visual_candidates", [None])[0] if data.get("visual_candidates") else None,
+            "combined_candidates": data.get("visual_candidates", []),
+            "visual_candidates": data.get("visual_candidates", []),
+            "text_candidates": [],
+            "llm_rerank": None,
+        }
+    data["timings_seconds"]["identification"] = round(time.perf_counter() - t0, 3)
+
+    return {"data": data, "frames": frames}

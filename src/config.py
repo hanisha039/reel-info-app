@@ -187,3 +187,21 @@ LIBRARY_TITLES_FILE = LIBRARY_DIR / "titles.json"
 LIBRARY_INDEX_FILE = LIBRARY_DIR / "images.index"
 LIBRARY_IMAGE_META_FILE = LIBRARY_DIR / "image_meta.json"
 
+# Cache paths
+CACHE_DIR = BASE_DIR / "data" / "cache"
+SEARCH_CACHE_FILE = CACHE_DIR / "external_search.json"
+
+# ── Multimodal Fusion & Scoring Weights (Task 7) ────────────────────────────
+VISUAL_WEIGHT = 0.55
+TEXT_WEIGHT = 0.45
+MULTIMODAL_BONUS = 0.10  # Reward titles confirmed by both visual keyframes & text clues
+
+# Confidence labels thresholds
+CONFIDENCE_THRESHOLD_HIGH = 0.70
+CONFIDENCE_THRESHOLD_MEDIUM = 0.50
+CONFIDENCE_THRESHOLD_LOW = 0.35
+
+# ── Google Gemini LLM Settings ──────────────────────────────────────────────
+# Current recommended Google Gemini free-tier flash model
+GEMINI_MODEL = "gemini-2.5-flash"
+

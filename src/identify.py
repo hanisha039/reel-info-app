@@ -1,18 +1,24 @@
 """
 src/identify.py
-Visual matching module: identifies which reference library titles
-the video keyframes look like using OpenCLIP and FAISS.
+Multimodal identification module: combines visual keyframe matching (OpenCLIP + FAISS)
+and text clue matching (OCR + transcript fuzzy matching and external searches)
+into a unified 'What is this?' result.
 """
 
 import json
+import os
+import re
+import urllib.parse
 from pathlib import Path
 from typing import List, Dict, Any, Optional
 
 import cv2
 import numpy as np
+import requests
 import torch
 from PIL import Image
 import faiss
+from rapidfuzz import fuzz
 
 from src.config import (
     CLIP_MODEL_NAME,
@@ -20,11 +26,21 @@ from src.config import (
     LIBRARY_INDEX_FILE,
     LIBRARY_IMAGE_META_FILE,
     LIBRARY_TITLES_FILE,
+    CACHE_DIR,
+    SEARCH_CACHE_FILE,
+    VISUAL_WEIGHT,
+    TEXT_WEIGHT,
+    MULTIMODAL_BONUS,
+    CONFIDENCE_THRESHOLD_HIGH,
+    CONFIDENCE_THRESHOLD_MEDIUM,
+    CONFIDENCE_THRESHOLD_LOW,
 )
 
 # Global module cache so repeated calls avoid reloading weights
 _CACHED_LIBRARY: Optional[Dict[str, Any]] = None
 
+
+# ── Step 1: Reference Library Loader & Visual Embedder ──────────────────────
 
 def load_library(
     index_path: Optional[Path] = None,
@@ -114,7 +130,6 @@ def embed_frames(
     tensors = []
 
     for frame in frames:
-        # Convert BGR (OpenCV) to RGB (PIL/OpenCLIP)
         if len(frame.shape) == 3 and frame.shape[2] == 3:
             rgb_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
         else:
@@ -144,22 +159,6 @@ def visual_candidates(
     Search the reference library index for the given keyframes.
     Each title receives a score based on its best similarity per frame
     (mean similarity across matched frames, plus a bonus when matching multiple frames).
-
-    Returns:
-        List of dicts:
-        [
-            {
-                "title_id": str,
-                "title": str,
-                "type": str,
-                "year": str,
-                "visual_score": float,
-                "matched_frames": List[str],
-                "url": str,
-                "overview": str,
-            },
-            ...
-        ]
     """
     if not frames:
         return []
@@ -179,16 +178,12 @@ def visual_candidates(
         else [float(i) for i in range(n_frames)]
     )
 
-    # 1. Compute frame embeddings
     frame_embeddings = embed_frames(frames, model, preprocess, device)
 
-    # 2. Query FAISS index for each keyframe
-    # Query up to 30 neighbors per frame to catch diverse titles
     search_k = min(30, index.ntotal)
     if search_k <= 0:
         return []
 
-    # Map each title_id to a dict: {frame_idx: max_score_on_this_frame}
     title_frame_scores: Dict[str, Dict[int, float]] = {}
 
     for frame_idx in range(n_frames):
@@ -201,7 +196,6 @@ def visual_candidates(
                 continue
             sim_score = float(scores[0][rank])
 
-            # Filter out negative or very weak similarities
             if sim_score < 0.20:
                 continue
 
@@ -211,30 +205,27 @@ def visual_candidates(
             if title_id not in title_frame_scores:
                 title_frame_scores[title_id] = {}
 
-            # Keep the highest similarity for this title on this specific frame
             current_max = title_frame_scores[title_id].get(frame_idx, 0.0)
             if sim_score > current_max:
                 title_frame_scores[title_id][frame_idx] = sim_score
 
-    # 3. Aggregate scores per title
     candidates = []
     for title_id, frame_scores in title_frame_scores.items():
         matched_frame_indices = sorted(frame_scores.keys())
         n_matched = len(matched_frame_indices)
 
-        # Base score: average similarity across frames where it matched
         scores_list = [frame_scores[idx] for idx in matched_frame_indices]
         mean_sim = float(np.mean(scores_list))
 
-        # Small multi-frame bonus: reward titles that consistently match across several scenes
-        # (+0.02 for each additional matching frame beyond the first)
         multiframe_bonus = 0.02 * (n_matched - 1) if n_matched > 1 else 0.0
         final_score = round(min(1.0, mean_sim + multiframe_bonus), 4)
 
-        # Formatted list of timestamps for display, e.g. ["0.0s", "1.5s"]
         matched_time_labels = [f"{times[idx]:.1f}s" for idx in matched_frame_indices]
 
         title_info = titles.get(title_id, {})
+        image_files = title_info.get("image_files", [])
+        poster = image_files[0] if image_files else ""
+
         candidates.append(
             {
                 "title_id": title_id,
@@ -244,11 +235,558 @@ def visual_candidates(
                 "visual_score": final_score,
                 "matched_frames": matched_time_labels,
                 "url": title_info.get("url", ""),
+                "wikipedia_url": title_info.get("wikipedia_url", ""),
                 "overview": title_info.get("overview", ""),
+                "poster": poster,
             }
         )
 
-    # 4. Sort descending by visual_score
     candidates.sort(key=lambda c: c["visual_score"], reverse=True)
-
     return candidates[:top_k]
+
+
+# ── Step 2: Phrase Extraction & External Search ──────────────────────────────
+
+def _load_search_cache() -> Dict[str, Any]:
+    """Load cached search results from data/cache/external_search.json."""
+    if SEARCH_CACHE_FILE.exists():
+        try:
+            with open(SEARCH_CACHE_FILE, "r", encoding="utf-8") as f:
+                return json.load(f)
+        except Exception:
+            return {}
+    return {}
+
+
+def _save_search_cache(cache_data: Dict[str, Any]) -> None:
+    """Save search results to local cache file."""
+    try:
+        CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        with open(SEARCH_CACHE_FILE, "w", encoding="utf-8") as f:
+            json.dump(cache_data, f, indent=2, ensure_ascii=False)
+    except Exception:
+        pass
+
+
+def extract_promising_phrases(ocr_lines: List[str], transcript: str) -> List[str]:
+    """
+    Extract promising entity candidates from OCR lines and speech transcript:
+      - Quoted text (e.g. "Solo Leveling")
+      - Hashtags (e.g. #sololeveling -> 'Solo Leveling')
+      - @handles
+      - Clean OCR lines
+      - Capitalized sequences from transcript (e.g. 'Attack on Titan')
+    """
+    phrases = []
+    combined_text = (transcript or "") + " " + " ".join(ocr_lines or [])
+
+    # 1. Quoted text
+    quotes = re.findall(r'["\u201c\u201d\']([^"\u201c\u201d\']{3,60})["\u201c\u201d\']', combined_text)
+    for q in quotes:
+        q_clean = q.strip()
+        if len(q_clean) >= 3 and not q_clean.isdigit():
+            phrases.append(q_clean)
+
+    # 2. Hashtags (e.g. #sololeveling or #SoloLeveling)
+    hashtags = re.findall(r'#([A-Za-z0-9_]{3,40})', combined_text)
+    for tag in hashtags:
+        # Split CamelCase if present (e.g., SoloLeveling -> Solo Leveling)
+        split_camel = re.sub(r'([a-z])([A-Z])', r'\1 \2', tag)
+        clean_tag = split_camel.replace('_', ' ').strip()
+        if clean_tag and len(clean_tag) >= 3:
+            phrases.append(clean_tag)
+        if tag.lower() != clean_tag.lower():
+            phrases.append(tag)
+
+    # 3. Mentions / handles
+    handles = re.findall(r'@([A-Za-z0-9_]{3,30})', combined_text)
+    for h in handles:
+        h_clean = h.replace('_', ' ').strip()
+        if len(h_clean) >= 3:
+            phrases.append(h_clean)
+
+    # 4. OCR lines (often clean title names or captions)
+    for line in ocr_lines or []:
+        line_clean = re.sub(r'[^\w\s\':-]', ' ', line).strip()
+        if len(line_clean) >= 3 and not line_clean.isdigit():
+            phrases.append(line_clean)
+
+    # 5. Capitalized phrases from transcript (supporting lowercase connective words like 'no', 'of', 'on', 'the')
+    if transcript:
+        cap_matches = re.findall(r'\b[A-Z][a-zA-Z0-9]*(?:\s+(?:(?:no|of|on|the|in|and|to|de|da)\s+)?[A-Z][a-zA-Z0-9]*)*\b', transcript)
+        for m in cap_matches:
+            m_clean = m.strip()
+            if len(m_clean) >= 4 and m_clean.lower() not in {"this video", "welcome to", "thank you", "hello everyone"}:
+                phrases.append(m_clean)
+
+    # Deduplicate while preserving order
+    seen = set()
+    unique_phrases = []
+    for p in phrases:
+        norm = re.sub(r'\s+', ' ', p.strip().lower())
+        if norm and len(norm) >= 3 and norm not in seen:
+            seen.add(norm)
+            unique_phrases.append(p.strip())
+
+    return unique_phrases
+
+
+def query_wikipedia_search(query: str, timeout: float = 4.0) -> List[Dict[str, Any]]:
+    """Query Wikipedia opensearch API for candidate titles."""
+    headers = {"User-Agent": "ReelInfoApp/1.0 (academic-project; https://github.com/)"}
+    url = f"https://en.wikipedia.org/w/api.php?action=opensearch&search={urllib.parse.quote(query)}&limit=3&namespace=0&format=json"
+    results = []
+    try:
+        resp = requests.get(url, headers=headers, timeout=timeout)
+        if resp.status_code == 200:
+            data = resp.json()
+            if len(data) >= 4:
+                titles = data[1]
+                overviews = data[2]
+                urls = data[3]
+                for t, ov, u in zip(titles, overviews, urls):
+                    if "disambiguation" in t.lower() or "list of" in t.lower():
+                        continue
+                    results.append({
+                        "title": t,
+                        "type": "reference",
+                        "year": "",
+                        "overview": ov,
+                        "url": u,
+                        "wikipedia_url": u,
+                        "source": "wikipedia",
+                    })
+    except Exception:
+        pass
+    return results
+
+
+def query_tmdb_search(query: str, api_key: Optional[str] = None, timeout: float = 4.0) -> List[Dict[str, Any]]:
+    """Query TMDB multi-search endpoint (CloudFront api.tmdb.org) for movies/TV."""
+    key = api_key or os.getenv("TMDB_API_KEY", "")
+    if not key or key == "your_tmdb_api_key_here":
+        return []
+
+    url = f"https://api.tmdb.org/3/search/multi?api_key={key}&query={urllib.parse.quote(query)}&include_adult=false"
+    results = []
+    try:
+        resp = requests.get(url, timeout=timeout)
+        if resp.status_code == 200:
+            data = resp.json()
+            for item in data.get("results", [])[:3]:
+                media_type = item.get("media_type")
+                if media_type not in ("movie", "tv"):
+                    continue
+                name = item.get("title") or item.get("name")
+                date_str = item.get("release_date") or item.get("first_air_date") or ""
+                year = date_str[:4] if date_str else ""
+                item_id = item.get("id")
+                poster_path = item.get("poster_path")
+                poster_url = f"https://image.tmdb.org/t/p/w780{poster_path}" if poster_path else ""
+                tmdb_url = f"https://www.themoviedb.org/{media_type}/{item_id}" if item_id else ""
+
+                results.append({
+                    "title": name,
+                    "type": media_type,
+                    "year": year,
+                    "overview": item.get("overview", ""),
+                    "url": tmdb_url,
+                    "tmdb_url": tmdb_url,
+                    "poster": poster_url,
+                    "source": "tmdb",
+                })
+    except Exception:
+        pass
+    return results
+
+
+def query_jikan_search(query: str, timeout: float = 4.0) -> List[Dict[str, Any]]:
+    """Query Jikan v4 anime search with automatic fallback to AniList GraphQL."""
+    results = []
+    # 1. Try Jikan API
+    try:
+        url = f"https://api.jikan.moe/v4/anime?q={urllib.parse.quote(query)}&limit=2"
+        resp = requests.get(url, timeout=timeout)
+        if resp.status_code == 200:
+            data = resp.json().get("data", [])
+            for item in data[:2]:
+                title = item.get("title")
+                year = str(item.get("year") or "")
+                synopsis = item.get("synopsis") or ""
+                mal_url = item.get("url") or ""
+                images = item.get("images", {}).get("jpg", {})
+                poster = images.get("large_image_url") or images.get("image_url") or ""
+                results.append({
+                    "title": title,
+                    "type": "anime",
+                    "year": year,
+                    "overview": synopsis,
+                    "url": mal_url,
+                    "mal_url": mal_url,
+                    "poster": poster,
+                    "source": "jikan",
+                })
+            if results:
+                return results
+    except Exception:
+        pass
+
+    # 2. Fallback to AniList GraphQL
+    try:
+        anilist_url = "https://graphql.anilist.co"
+        graphql_query = """
+        query ($search: String) {
+          Page(page: 1, perPage: 2) {
+            media(search: $search, type: ANIME) {
+              id
+              title { romaji english }
+              startDate { year }
+              description
+              siteUrl
+              coverImage { large }
+            }
+          }
+        }
+        """
+        resp = requests.post(
+            anilist_url,
+            json={"query": graphql_query, "variables": {"search": query}},
+            timeout=timeout,
+        )
+        if resp.status_code == 200:
+            media_list = resp.json().get("data", {}).get("Page", {}).get("media", [])
+            for m in media_list:
+                t_obj = m.get("title", {})
+                title = t_obj.get("english") or t_obj.get("romaji")
+                year = str(m.get("startDate", {}).get("year") or "")
+                desc = re.sub(r'<[^>]+>', '', m.get("description") or "")
+                results.append({
+                    "title": title,
+                    "type": "anime",
+                    "year": year,
+                    "overview": desc,
+                    "url": m.get("siteUrl", ""),
+                    "poster": m.get("coverImage", {}).get("large", ""),
+                    "source": "anilist",
+                })
+    except Exception:
+        pass
+
+    return results
+
+
+# ── Step 3: Text Candidates Extraction ───────────────────────────────────────
+
+def text_candidates(
+    ocr_lines: List[str],
+    transcript: str,
+    library_titles: Optional[Dict[str, Any]] = None,
+    titles_path: Optional[Path] = None,
+    max_queries: int = 3,
+    tmdb_api_key: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    """
+    Identifies candidate titles from on-screen OCR text and speech transcript.
+    (a) Scans and fuzzy-matches (rapidfuzz) extracted phrases against titles and alt_titles in titles.json.
+    (b) Queries external search APIs (TMDB, Jikan, Wikipedia) for promising phrases, caching results.
+    Returns:
+        List of dicts with title, type, year, text_score, matched_phrase, source, urls.
+    """
+    combined_text = (transcript or "") + " " + " ".join(ocr_lines or [])
+    combined_text_lower = combined_text.lower()
+
+    # 1. Load library titles catalog if not provided
+    titles_dict = library_titles
+    if titles_dict is None:
+        t_file = titles_path or LIBRARY_TITLES_FILE
+        if t_file.exists():
+            try:
+                with open(t_file, "r", encoding="utf-8") as f:
+                    titles_list = json.load(f)
+                titles_dict = {t["id"]: t for t in titles_list}
+            except Exception:
+                titles_dict = {}
+        else:
+            titles_dict = {}
+
+    candidates_by_key: Dict[str, Dict[str, Any]] = {}
+
+    # 2a. Direct scan for known library titles and alt_titles across full text
+    for tid, tinfo in titles_dict.items():
+        targets = [tinfo.get("title", "")] + list(tinfo.get("alt_titles", []))
+        for target in targets:
+            if not target or len(target.strip()) < 3:
+                continue
+            tgt_clean = target.strip().lower()
+            pattern = r'(?:\b|^)' + re.escape(tgt_clean) + r'(?:\b|$)'
+            if re.search(pattern, combined_text_lower):
+                img_files = tinfo.get("image_files", [])
+                poster = img_files[0] if img_files else ""
+                candidates_by_key[tid] = {
+                    "title_id": tid,
+                    "title": tinfo.get("title", tid),
+                    "type": tinfo.get("type", "unknown"),
+                    "year": tinfo.get("year", ""),
+                    "text_score": 1.0,
+                    "matched_phrase": target,
+                    "source": "library",
+                    "url": tinfo.get("url", ""),
+                    "wikipedia_url": tinfo.get("wikipedia_url", ""),
+                    "overview": tinfo.get("overview", ""),
+                    "poster": poster,
+                }
+                break
+
+    # 2b. Extract phrases for fuzzy matching and external searches
+    phrases = extract_promising_phrases(ocr_lines, transcript)
+
+    for phrase in phrases:
+        p_lower = phrase.lower().strip()
+        if len(p_lower) < 3:
+            continue
+
+        for tid, tinfo in titles_dict.items():
+            targets = [tinfo.get("title", "")] + list(tinfo.get("alt_titles", []))
+            best_score = 0.0
+
+            for target in targets:
+                if not target:
+                    continue
+                tgt_lower = target.lower().strip()
+
+                if p_lower == tgt_lower:
+                    best_score = max(best_score, 100.0)
+                    continue
+
+                # Exact substring match bonus
+                if len(tgt_lower) >= 4 and tgt_lower in p_lower:
+                    best_score = max(best_score, 92.0)
+                elif len(p_lower) >= 4 and p_lower in tgt_lower:
+                    best_score = max(best_score, 88.0)
+
+                score_set = fuzz.token_set_ratio(p_lower, tgt_lower)
+                score_sort = fuzz.token_sort_ratio(p_lower, tgt_lower)
+                score_partial = fuzz.partial_ratio(p_lower, tgt_lower) if min(len(p_lower), len(tgt_lower)) >= 4 else 0.0
+                score_ratio = fuzz.ratio(p_lower, tgt_lower)
+                match_val = max(score_set, score_sort, score_partial, score_ratio)
+                best_score = max(best_score, match_val)
+
+            if best_score >= 65.0:
+                scaled_score = round(best_score / 100.0, 4)
+                existing = candidates_by_key.get(tid)
+                if existing is None or scaled_score > existing["text_score"]:
+                    img_files = tinfo.get("image_files", [])
+                    poster = img_files[0] if img_files else ""
+                    candidates_by_key[tid] = {
+                        "title_id": tid,
+                        "title": tinfo.get("title", tid),
+                        "type": tinfo.get("type", "unknown"),
+                        "year": tinfo.get("year", ""),
+                        "text_score": scaled_score,
+                        "matched_phrase": phrase,
+                        "source": "library",
+                        "url": tinfo.get("url", ""),
+                        "wikipedia_url": tinfo.get("wikipedia_url", ""),
+                        "overview": tinfo.get("overview", ""),
+                        "poster": poster,
+                    }
+
+    # 3. External search for most promising phrases not perfectly matched locally
+    cache = _load_search_cache()
+    queries_made = 0
+    cache_dirty = False
+
+    searchable_phrases = [
+        p for p in phrases
+        if 3 <= len(p) <= 45 and not p.isdigit()
+    ]
+
+    for phrase in searchable_phrases:
+        if queries_made >= max_queries:
+            break
+
+        cache_key = phrase.lower().strip()
+        ext_results = []
+
+        if cache_key in cache:
+            ext_results = cache[cache_key]
+        else:
+            queries_made += 1
+            wiki_items = query_wikipedia_search(phrase)
+            tmdb_items = query_tmdb_search(phrase, api_key=tmdb_api_key)
+            jikan_items = query_jikan_search(phrase)
+
+            combined_items = wiki_items + tmdb_items + jikan_items
+            cache[cache_key] = combined_items
+            ext_results = combined_items
+            cache_dirty = True
+
+        for item in ext_results:
+            item_title = item.get("title", "")
+            if not item_title:
+                continue
+            p_low = phrase.lower().strip()
+            it_low = item_title.lower().strip()
+            is_sub = (len(p_low) >= 3 and p_low in it_low) or (len(it_low) >= 3 and it_low in p_low)
+
+            ext_score = max(
+                fuzz.token_set_ratio(p_low, it_low),
+                fuzz.partial_ratio(p_low, it_low),
+                fuzz.ratio(p_low, it_low),
+                88.0 if is_sub else 0.0,
+            )
+            if ext_score >= 55.0:
+                scaled_ext_score = round(ext_score / 100.0, 4)
+                ext_key = f"ext_{item.get('source', 'web')}_{re.sub(r'[^a-z0-9]', '', item_title.lower())}"
+                existing = candidates_by_key.get(ext_key)
+                if existing is None or scaled_ext_score > existing["text_score"]:
+                    candidates_by_key[ext_key] = {
+                        "title_id": ext_key,
+                        "title": item_title,
+                        "type": item.get("type", "reference"),
+                        "year": item.get("year", ""),
+                        "text_score": scaled_ext_score,
+                        "matched_phrase": phrase,
+                        "source": item.get("source", "external"),
+                        "url": item.get("url", ""),
+                        "wikipedia_url": item.get("wikipedia_url", ""),
+                        "tmdb_url": item.get("tmdb_url", ""),
+                        "mal_url": item.get("mal_url", ""),
+                        "overview": item.get("overview", ""),
+                        "poster": item.get("poster", ""),
+                    }
+
+    if cache_dirty:
+        _save_search_cache(cache)
+
+    candidates = list(candidates_by_key.values())
+    candidates.sort(key=lambda c: c["text_score"], reverse=True)
+    return candidates
+
+
+# ── Step 4: Multimodal Combine (Visual + Text Clues) ─────────────────────────
+
+def combine(
+    visual_candidates: List[Dict[str, Any]],
+    text_candidates: List[Dict[str, Any]],
+    visual_weight: float = VISUAL_WEIGHT,
+    text_weight: float = TEXT_WEIGHT,
+    top_k: int = 5,
+) -> List[Dict[str, Any]]:
+    """
+    Combines visual match candidates and text clue candidates into a unified top list.
+    Computes final multimodal scores, confidence labels (High / Medium / Low / Not sure),
+    and an interpretable 'why' reason explaining the evidence.
+    """
+    merged: Dict[str, Dict[str, Any]] = {}
+
+    def get_merge_key(c: Dict[str, Any]) -> str:
+        tid = c.get("title_id", "")
+        if tid and not tid.startswith("ext_"):
+            return tid
+        t_clean = re.sub(r"[^a-z0-9]", "", c.get("title", "").lower())
+        return t_clean or tid or "unknown"
+
+    # 1. Incorporate visual candidates
+    for vc in visual_candidates:
+        key = get_merge_key(vc)
+        merged[key] = {
+            "title_id": vc.get("title_id", key),
+            "title": vc.get("title", ""),
+            "type": vc.get("type", "unknown"),
+            "year": vc.get("year", ""),
+            "visual_score": vc.get("visual_score", 0.0),
+            "text_score": 0.0,
+            "matched_frames": vc.get("matched_frames", []),
+            "matched_phrase": "",
+            "source": "library",
+            "url": vc.get("url", ""),
+            "wikipedia_url": vc.get("wikipedia_url", ""),
+            "tmdb_url": vc.get("tmdb_url", ""),
+            "mal_url": vc.get("mal_url", ""),
+            "overview": vc.get("overview", ""),
+            "poster": vc.get("poster", ""),
+        }
+
+    # 2. Merge text candidates
+    for tc in text_candidates:
+        key = get_merge_key(tc)
+        if key in merged:
+            merged[key]["text_score"] = max(merged[key]["text_score"], tc.get("text_score", 0.0))
+            if not merged[key]["matched_phrase"]:
+                merged[key]["matched_phrase"] = tc.get("matched_phrase", "")
+            if not merged[key].get("url") and tc.get("url"):
+                merged[key]["url"] = tc["url"]
+            if not merged[key].get("wikipedia_url") and tc.get("wikipedia_url"):
+                merged[key]["wikipedia_url"] = tc["wikipedia_url"]
+            if not merged[key].get("tmdb_url") and tc.get("tmdb_url"):
+                merged[key]["tmdb_url"] = tc["tmdb_url"]
+            if not merged[key].get("mal_url") and tc.get("mal_url"):
+                merged[key]["mal_url"] = tc["mal_url"]
+            if not merged[key].get("poster") and tc.get("poster"):
+                merged[key]["poster"] = tc["poster"]
+            if not merged[key].get("overview") and tc.get("overview"):
+                merged[key]["overview"] = tc["overview"]
+        else:
+            merged[key] = {
+                "title_id": tc.get("title_id", key),
+                "title": tc.get("title", ""),
+                "type": tc.get("type", "unknown"),
+                "year": tc.get("year", ""),
+                "visual_score": 0.0,
+                "text_score": tc.get("text_score", 0.0),
+                "matched_frames": [],
+                "matched_phrase": tc.get("matched_phrase", ""),
+                "source": tc.get("source", "text"),
+                "url": tc.get("url", ""),
+                "wikipedia_url": tc.get("wikipedia_url", ""),
+                "tmdb_url": tc.get("tmdb_url", ""),
+                "mal_url": tc.get("mal_url", ""),
+                "overview": tc.get("overview", ""),
+                "poster": tc.get("poster", ""),
+            }
+
+    # 3. Compute final scores, confidence labels, and explanations
+    results = []
+    for cand in merged.values():
+        v_score = cand["visual_score"]
+        t_score = cand["text_score"]
+
+        # Multimodal confirmation bonus: both visual and text clues support this title
+        multimodal_bonus = MULTIMODAL_BONUS if (v_score >= 0.20 and t_score >= 0.40) else 0.0
+        final_score = round(min(1.0, (visual_weight * v_score) + (text_weight * t_score) + multimodal_bonus), 4)
+        cand["final_score"] = final_score
+
+        # Determine confidence label
+        if final_score >= CONFIDENCE_THRESHOLD_HIGH:
+            confidence = "High"
+        elif final_score >= CONFIDENCE_THRESHOLD_MEDIUM:
+            confidence = "Medium"
+        elif final_score >= CONFIDENCE_THRESHOLD_LOW:
+            confidence = "Low"
+        else:
+            confidence = "Not sure"
+        cand["confidence"] = confidence
+
+        # Formulate interpretable 'why' description
+        reasons = []
+        if t_score > 0 and cand.get("matched_phrase"):
+            src_note = f" via {cand['source']}" if cand.get("source") and cand.get("source") != "library" else ""
+            reasons.append(f"on-screen text '{cand['matched_phrase']}' matched{src_note} (score {t_score:.2f})")
+        if v_score > 0 and cand.get("matched_frames"):
+            reasons.append(f"visual similarity to reference library frames at {', '.join(cand['matched_frames'])} (score {v_score:.2f})")
+        elif v_score > 0:
+            reasons.append(f"visual similarity score {v_score:.2f}")
+
+        if reasons:
+            why_text = "; ".join(reasons) + "."
+            if multimodal_bonus > 0:
+                why_text += " Multimodal bonus (+0.10) applied for visual and text agreement."
+        else:
+            why_text = "Weak candidate based on partial signals."
+        cand["why"] = why_text
+
+        results.append(cand)
+
+    results.sort(key=lambda c: c["final_score"], reverse=True)
+    return results[:top_k]

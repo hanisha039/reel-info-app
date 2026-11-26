@@ -40,6 +40,8 @@ from src.pipeline import (
     load_ocr_reader,
     load_identify_library,
     save_upload_to_temp,
+    check_has_gemini_key,
+    rerank_with_llm,
     SPEECH_LANGUAGES,
     OCR_LANGUAGES,
     LANGUAGE_NAME_MAP,
@@ -160,6 +162,24 @@ with st.sidebar:
     else:
         target_lang_code = None
 
+    # ── Task 7: Gemini LLM Re-Ranking Settings ──
+    st.subheader("🤖 AI Entity Re-Ranking (Gemini)")
+    has_gemini_key = check_has_gemini_key()
+    if has_gemini_key:
+        enable_llm_rerank = st.checkbox(
+            "Enable Gemini AI Re-Ranking",
+            value=False,
+            help="Uses Google's Gemini Flash model to evaluate transcript, OCR text, and candidate matches to pick the most accurate title.",
+        )
+    else:
+        enable_llm_rerank = st.checkbox(
+            "Enable Gemini AI Re-Ranking",
+            value=False,
+            disabled=True,
+            help="Requires GEMINI_API_KEY in .env",
+        )
+        st.caption("ℹ️ To enable, get a free key at [aistudio.google.com](https://aistudio.google.com/) and add `GEMINI_API_KEY=...` to your `.env` file.")
+
 # ── File uploader ─────────────────────────────────────────────────────────────
 uploaded = st.file_uploader(
     "Upload a video (mp4 / mov / mkv / webm)",
@@ -194,7 +214,7 @@ if uploaded and st.button("Analyze", type="primary"):
             except Exception:
                 identify_lib = None
 
-        with st.spinner("Analysing video (frames + speech + OCR + visual matching)..."):
+        with st.spinner("Analysing video (frames + speech + OCR + multimodal identification)..."):
             result = analyze_video(
                 tmp_path,
                 max_frames=max_frames,
@@ -205,6 +225,7 @@ if uploaded and st.button("Analyze", type="primary"):
                 ocr_languages=ocr_languages,
                 identify_library=identify_lib,
                 translate_target_lang=target_lang_code,
+                enable_llm_rerank=enable_llm_rerank,
             )
     finally:
         # Never keep uploaded files permanently
@@ -259,43 +280,50 @@ if "result" in st.session_state:
             for i, (t, bgr) in enumerate(frames):
                 # OpenCV uses BGR; Streamlit needs RGB
                 rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
-                cols[i % 4].image(
-                    rgb,
-                    caption=f"t = {t:.1f} s",
-                    width="stretch",
-                )
+                with cols[i % 4]:
+                    st.image(rgb, caption=f"{t:.1f}s", width="stretch")
         else:
-            st.info("No keyframes extracted.")
+            st.write("*(No keyframes extracted)*")
 
         st.divider()
 
-        # ── Speech to Text section ────────────────────────────────────────────
-        st.subheader("🗣️ Speech Transcript")
+        # ── Speech section ────────────────────────────────────────────────────
+        st.subheader("🗣️ Spoken Words (Transcript)")
+        speech_text = speech.get("text", "").strip()
 
-        lang_code = speech.get("language", "unknown")
-        lang_name = LANGUAGE_NAME_MAP.get(lang_code, lang_code.capitalize() if lang_code != "unknown" else "Unknown")
-        prob = speech.get("language_probability", 0.0)
-        transcript_text = speech.get("text", "").strip()
+        # Detected Language Badge
+        detected_lang_code = speech.get("language", "unknown")
+        detected_lang_prob = speech.get("language_probability", 0.0)
+        readable_lang_name = LANGUAGE_NAME_MAP.get(detected_lang_code, detected_lang_code.upper())
 
-        st.markdown(f"**Detected language:** `{lang_name} ({lang_code})` (confidence: {prob * 100:.0f}%)")
-        st.markdown("**What was said:**")
-        if transcript_text:
-            st.info(transcript_text)
-            if speech.get("translated_text") and speech.get("translated_text") != transcript_text:
-                target_code = speech.get("target_language", "translation")
-                st.markdown(f"**Translated Speech (`{target_code}`):**")
-                st.success(speech.get("translated_text"))
+        if speech_text:
+            col_t1, col_t2 = st.columns([3, 1])
+            with col_t1:
+                st.markdown(f"**Detected Speech Language:** `{readable_lang_name}` ({detected_lang_prob * 100:.1f}% confidence)")
+            with col_t2:
+                st.caption(f"Language Code: `{detected_lang_code}`")
+
+            st.write(speech_text)
+
+            # Show translated transcript if available
+            if "translated_text" in speech:
+                target_code = speech.get("target_language", "en")
+                target_readable = LANGUAGE_NAME_MAP.get(target_code, target_code.upper())
+                st.markdown(f"**🌐 Translated Transcript ({target_readable}):**")
+                st.info(speech["translated_text"])
         else:
-            st.write("*(No speech detected)*")
+            st.write("*(No speech detected in this video)*")
 
-        # Timestamped segments expander
-        with st.expander("⏱ Timestamped segments"):
+        # Segments expander (timestamped speech lines)
+        with st.expander("⏱ View transcript with timestamps"):
             segments = speech.get("segments", [])
             if segments:
                 for seg in segments:
-                    st.write(f"**[{seg['start']:.1f}s – {seg['end']:.1f}s]**: {seg['text']}")
+                    st.markdown(
+                        f"`{seg.get('start', 0.0):.1f}s - {seg.get('end', 0.0):.1f}s`: {seg.get('text', '')}"
+                    )
             else:
-                st.caption("No segments available.")
+                st.caption("No timestamped speech segments found.")
 
         st.divider()
 
@@ -373,47 +401,146 @@ if "result" in st.session_state:
             mime="application/json",
         )
 
-    # ── Tab 2: What is this? (Visual Candidates) ─────────────────────────────
+    # ── Tab 2: What is this? (Multimodal Identification) ─────────────────────
     with tab2:
-        st.subheader("🔍 Visual Match Candidates")
-        st.info("ℹ️ visual matching only; text clues come next")
+        st.subheader("🎬 What is this?")
+        st.caption("Multimodal identification combining OpenCLIP visual matching, on-screen OCR text clues, and speech transcript.")
 
+        ident = data.get("identification", {})
+        combined_candidates = data.get("combined_candidates", [])
         visual_status = data.get("visual_status", "ok")
+
         if visual_status != "ok":
             if "build the library first" in visual_status.lower():
                 st.warning("⚠️ Reference library not found. Build the library first with: `python scripts/build_library.py`")
             else:
-                st.warning(f"⚠️ {visual_status}")
+                st.warning(f"⚠️ Visual matching status: {visual_status}")
 
-        candidates = data.get("visual_candidates", [])
-        if candidates:
-            top5 = candidates[:5]
-            rows = []
-            for rank, c in enumerate(top5, start=1):
-                rows.append({
-                    "Rank": rank,
-                    "Title": c.get("title", ""),
-                    "Type": str(c.get("type", "")).capitalize(),
-                    "Year": c.get("year", ""),
-                    "Visual Score": f"{c.get('visual_score', 0.0):.4f}",
-                    "Matched Keyframes": ", ".join(c.get("matched_frames", [])),
-                })
-            df_cand = pd.DataFrame(rows)
-            st.dataframe(df_cand, width="stretch", hide_index=True)
+        # Gemini LLM assessment if executed
+        llm_rerank = ident.get("llm_rerank")
+        if llm_rerank and isinstance(llm_rerank, dict):
+            if "best_title" in llm_rerank:
+                conf = llm_rerank.get("confidence", "Medium")
+                badge_color = "🟢" if conf == "High" else "🟡" if conf == "Medium" else "🟠"
+                st.success(
+                    f"🤖 **Gemini AI Assessment: {llm_rerank.get('best_title')}** "
+                    f"({badge_color} {conf} Confidence)\n\n"
+                    f"_{llm_rerank.get('reason')}_"
+                )
+            elif llm_rerank.get("error"):
+                st.caption(f"ℹ️ Gemini re-ranking notice: {llm_rerank.get('error')}")
 
-            # Details expander for title synopsis and external links
-            with st.expander("📖 Top candidate overviews & links"):
-                for c in top5:
-                    st.markdown(f"### {c.get('title')} ({c.get('year', 'N/A')})")
-                    st.markdown(f"- **Category**: {str(c.get('type', '')).capitalize()}")
-                    st.markdown(f"- **Match Score**: `{c.get('visual_score', 0.0):.4f}` (frames: {', '.join(c.get('matched_frames', []))})")
-                    if c.get("url"):
-                        st.markdown(f"- **Reference Page**: [Open link]({c.get('url')})")
-                    if c.get("overview"):
-                        st.markdown(f"_{c.get('overview')}_")
-                    st.divider()
+        top_cand = combined_candidates[0] if combined_candidates else None
+
+        # Check if confidence threshold is met
+        is_uncertain = (
+            not top_cand
+            or top_cand.get("confidence") == "Not sure"
+            or top_cand.get("final_score", 0.0) < 0.35
+        )
+
+        if is_uncertain:
+            st.warning(
+                "⚠️ **Not sure – closest guesses**\n\n"
+                "None of the visual keyframes or text clues matched a known title with high confidence. "
+                "This can happen if the video has heavy stylistic edits, no text or speech clues, or depicts a title outside our reference library. "
+                "Never treat guesses as certainty. Below are the closest candidate matches:"
+            )
+
+        if combined_candidates:
+            # Display up to 3 result cards
+            top3 = combined_candidates[:3]
+            for rank, c in enumerate(top3, start=1):
+                with st.container(border=True):
+                    col_poster, col_info = st.columns([1, 4])
+                    with col_poster:
+                        poster_path = c.get("poster", "")
+                        has_image = False
+                        if poster_path:
+                            local_p = Path(poster_path)
+                            if local_p.exists():
+                                st.image(str(local_p), width="stretch")
+                                has_image = True
+                            elif str(poster_path).startswith("http"):
+                                st.image(poster_path, width="stretch")
+                                has_image = True
+                        if not has_image:
+                            st.markdown(
+                                "<div style='text-align: center; font-size: 55px; padding: 25px 0;'>🎬</div>",
+                                unsafe_allow_html=True,
+                            )
+
+                    with col_info:
+                        title_text = c.get("title", "Unknown Title")
+                        year_text = f" ({c.get('year')})" if c.get("year") else ""
+                        st.markdown(f"### {rank}. {title_text}{year_text}")
+
+                        # Confidence and Category badges
+                        conf = c.get("confidence", "Not sure")
+                        conf_badge = (
+                            "🟢 **High Confidence**" if conf == "High"
+                            else "🟡 **Medium Confidence**" if conf == "Medium"
+                            else "🟠 **Low Confidence**" if conf == "Low"
+                            else "⚪ **Not Sure**"
+                        )
+                        category = str(c.get("type", "Unknown")).capitalize()
+                        st.markdown(
+                            f"**Category:** `{category}` &nbsp;|&nbsp; "
+                            f"**Confidence:** {conf_badge} &nbsp;|&nbsp; "
+                            f"**Combined Score:** `{c.get('final_score', 0.0):.2f}`"
+                        )
+
+                        # Why explanation
+                        st.markdown(f"**Why:** {c.get('why', 'Matched based on visual / text similarity.')}")
+
+                        # External reference links
+                        link_parts = []
+                        if c.get("wikipedia_url"):
+                            link_parts.append(f"[🌐 Wikipedia]({c['wikipedia_url']})")
+                        if c.get("tmdb_url"):
+                            link_parts.append(f"[🎬 TMDB]({c['tmdb_url']})")
+                        elif c.get("url") and "themoviedb" in c.get("url"):
+                            link_parts.append(f"[🎬 TMDB]({c['url']})")
+                        if c.get("mal_url"):
+                            link_parts.append(f"[🍙 MyAnimeList]({c['mal_url']})")
+                        elif c.get("url") and "myanimelist" in c.get("url"):
+                            link_parts.append(f"[🍙 MyAnimeList]({c['url']})")
+                        elif c.get("url"):
+                            link_parts.append(f"[🔗 Reference Link]({c['url']})")
+
+                        if link_parts:
+                            st.markdown(" • ".join(link_parts))
+
+                        # Overview / synopsis
+                        if c.get("overview"):
+                            with st.expander("📖 Synopsis"):
+                                st.write(c.get("overview"))
+
+            # Expander: How was this decided?
+            with st.expander("🔍 How was this decided? (Detailed scores & signals)"):
+                st.markdown(
+                    "**Scoring Weights:** Visual Similarity: `55%`, Text Clue Match: `45%`, Multimodal Agreement Bonus: `+0.10`.\n\n"
+                    "Scores are combined and mapped to confidence tiers: "
+                    "`High (≥ 0.70)`, `Medium (≥ 0.50)`, `Low (≥ 0.35)`, and `Not sure (< 0.35)`."
+                )
+                score_rows = []
+                for rank, c in enumerate(combined_candidates[:5], start=1):
+                    score_rows.append({
+                        "Rank": rank,
+                        "Title": c.get("title", ""),
+                        "Type": str(c.get("type", "")).capitalize(),
+                        "Year": c.get("year", ""),
+                        "Final Score": f"{c.get('final_score', 0.0):.4f}",
+                        "Visual Score": f"{c.get('visual_score', 0.0):.4f}",
+                        "Text Score": f"{c.get('text_score', 0.0):.4f}",
+                        "Confidence": c.get("confidence", "Not sure"),
+                        "Evidence": c.get("why", ""),
+                    })
+                df_scores = pd.DataFrame(score_rows)
+                st.dataframe(df_scores, width="stretch", hide_index=True)
+
         elif visual_status == "ok":
-            st.write("*(No strong visual matches found in reference library)*")
+            st.info("No matching visual or text clues detected for this video.")
 
     with tab3:
         st.info("🚧 Coming soon – we'll check factual claims against trusted sources.")
