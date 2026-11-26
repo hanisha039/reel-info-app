@@ -4,6 +4,9 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+## [0.0.7] - 2026-11-26
+- Task 6: Visual matching module (`src/identify.py`) with cached library loader, BGR-to-RGB OpenCLIP frame embeddings, and multi-frame FAISS similarity scoring. Integrated into `src/pipeline.py` with fail-safe error handling ("build the library first"), added top-5 candidate table to Streamlit Tab 2, created `scripts/make_clip_from_image.py` generating clean & hard benchmark reels, and added 6 unit tests with fake indices.
+
 ## [0.0.6] - 2026-11-25
 - Task 5: Reference library builder (`scripts/build_library.py`) with TMDB and Jikan/AniList ingestion, image downloader with caching/resuming, OpenCLIP (`ViT-B-32`, `laion2b_s34b_b79k`) embeddings, and FAISS vector index. Added dependencies (`open_clip_torch`, `faiss-cpu`, `requests`, `tqdm`), TMDB attribution in README, and tested `--limit 20`.
 

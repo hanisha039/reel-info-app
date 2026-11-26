@@ -56,6 +56,12 @@ def load_ocr_reader(languages: tuple = ("en",)):
     return load_ocr(languages)
 
 
+def load_identify_library():
+    """Helper to lazily load the reference library and OpenCLIP model."""
+    from src.identify import load_library
+    return load_library()
+
+
 def analyze_video(
     video_path: str,
     max_frames: int = 8,
@@ -64,6 +70,7 @@ def analyze_video(
     speech_language: Optional[str] = None,
     ocr_reader=None,
     ocr_languages: tuple = ("en",),
+    identify_library=None,
 ) -> dict:
     """
     Run all analysis steps on the given video file.
@@ -86,7 +93,10 @@ def analyze_video(
             "lines": [],
             "hits": [],
         },
+        "visual_candidates": [],
+        "visual_status": "ok",
     }
+
     frames = []
 
     # ── Step 1: Video metadata ───────────────────────────────────────────────
@@ -135,4 +145,33 @@ def analyze_video(
         data["errors"]["ocr"] = str(e)
     data["timings_seconds"]["ocr"] = round(time.perf_counter() - t0, 3)
 
+    # ── Step 5: Visual matching (OpenCLIP + FAISS) ───────────────────────────
+    t0 = time.perf_counter()
+    try:
+        from src.identify import visual_candidates, load_library
+
+        lib = identify_library
+        if lib is None:
+            lib = load_library()
+
+        bgr_frames = [bgr for _, bgr in frames]
+        frame_times = [round(t, 2) for t, _ in frames]
+        if bgr_frames:
+            data["visual_candidates"] = visual_candidates(
+                frames=bgr_frames,
+                keyframe_times=frame_times,
+                library=lib,
+                top_k=10,
+            )
+            data["visual_status"] = "ok"
+        else:
+            data["visual_status"] = "No keyframes extracted for visual matching."
+    except FileNotFoundError:
+        data["visual_status"] = "build the library first"
+    except Exception as e:
+        data["visual_status"] = f"Visual matching error: {str(e)}"
+        data["errors"]["visual_matching"] = str(e)
+    data["timings_seconds"]["visual_matching"] = round(time.perf_counter() - t0, 3)
+
     return {"data": data, "frames": frames}
+

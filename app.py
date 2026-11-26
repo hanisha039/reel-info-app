@@ -38,6 +38,7 @@ from src.pipeline import (
     analyze_video,
     load_whisper_model,
     load_ocr_reader,
+    load_identify_library,
     save_upload_to_temp,
     SPEECH_LANGUAGES,
     OCR_LANGUAGES,
@@ -65,6 +66,15 @@ def get_speech_model(model_size: str):
 def get_ocr_reader(languages: tuple):
     """Cached loader for EasyOCR Reader."""
     return load_ocr_reader(languages)
+
+
+@st.cache_resource(show_spinner=False)
+def get_identify_library():
+    """Cached loader for reference library and OpenCLIP model."""
+    try:
+        return load_identify_library()
+    except Exception:
+        return None
 
 
 # ── Sidebar ──────────────────────────────────────────────────────────────────
@@ -149,7 +159,13 @@ if uploaded and st.button("Analyze", type="primary"):
             except Exception as e:
                 ocr_reader = None
 
-        with st.spinner("Analysing video (frames + speech + OCR)..."):
+        with st.spinner("Loading reference library & vision model..."):
+            try:
+                identify_lib = get_identify_library()
+            except Exception:
+                identify_lib = None
+
+        with st.spinner("Analysing video (frames + speech + OCR + visual matching)..."):
             result = analyze_video(
                 tmp_path,
                 max_frames=max_frames,
@@ -158,6 +174,7 @@ if uploaded and st.button("Analyze", type="primary"):
                 speech_language=speech_language_code,
                 ocr_reader=ocr_reader,
                 ocr_languages=ocr_languages,
+                identify_library=identify_lib,
             )
     finally:
         # Never keep uploaded files permanently
@@ -291,9 +308,47 @@ if "result" in st.session_state:
             mime="application/json",
         )
 
-    # ── Tabs 2-4: Coming soon ─────────────────────────────────────────────────
+    # ── Tab 2: What is this? (Visual Candidates) ─────────────────────────────
     with tab2:
-        st.info("🚧 Coming soon – we'll identify the movie / show / anime the reel is about.")
+        st.subheader("🔍 Visual Match Candidates")
+        st.info("ℹ️ visual matching only; text clues come next")
+
+        visual_status = data.get("visual_status", "ok")
+        if visual_status != "ok":
+            if "build the library first" in visual_status.lower():
+                st.warning("⚠️ Reference library not found. Build the library first with: `python scripts/build_library.py`")
+            else:
+                st.warning(f"⚠️ {visual_status}")
+
+        candidates = data.get("visual_candidates", [])
+        if candidates:
+            top5 = candidates[:5]
+            rows = []
+            for rank, c in enumerate(top5, start=1):
+                rows.append({
+                    "Rank": rank,
+                    "Title": c.get("title", ""),
+                    "Type": str(c.get("type", "")).capitalize(),
+                    "Year": c.get("year", ""),
+                    "Visual Score": f"{c.get('visual_score', 0.0):.4f}",
+                    "Matched Keyframes": ", ".join(c.get("matched_frames", [])),
+                })
+            df_cand = pd.DataFrame(rows)
+            st.dataframe(df_cand, use_container_width=True, hide_index=True)
+
+            # Details expander for title synopsis and external links
+            with st.expander("📖 Top candidate overviews & links"):
+                for c in top5:
+                    st.markdown(f"### {c.get('title')} ({c.get('year', 'N/A')})")
+                    st.markdown(f"- **Category**: {str(c.get('type', '')).capitalize()}")
+                    st.markdown(f"- **Match Score**: `{c.get('visual_score', 0.0):.4f}` (frames: {', '.join(c.get('matched_frames', []))})")
+                    if c.get("url"):
+                        st.markdown(f"- **Reference Page**: [Open link]({c.get('url')})")
+                    if c.get("overview"):
+                        st.markdown(f"_{c.get('overview')}_")
+                    st.divider()
+        elif visual_status == "ok":
+            st.write("*(No strong visual matches found in reference library)*")
 
     with tab3:
         st.info("🚧 Coming soon – we'll check factual claims against trusted sources.")
