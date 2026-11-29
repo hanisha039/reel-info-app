@@ -4,6 +4,14 @@ All notable changes to this project are documented here.
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-11-29
+- **Milestone 1 (50%)**: End-to-end title identification confirmed working.
+- Fixed false-positive text matches: added `_NOISE_WORDS` filter in `extract_promising_phrases()` (removes generic OCR labels like "MANHWA", "RECOMMENDATION", "FOLLOW") and raised `partial_ratio` minimum phrase length from 4 to 8 characters.
+- Added `tests/test_milestone_checks.py` with two integration tests: (1) Solo Leveling reel → title in top 3 with working AniList link at High confidence; (2) generic colour-block clip → confidence Low or Not sure, score < 0.50.
+- Created `scripts/make_popular_reel.py` and `sample_videos/test_clip_popular.mp4` (4-second Solo Leveling benchmark reel with on-screen text `SOLO LEVELING` and `#sololeveling`).
+- Updated `README.md`: Entity Identification feature marked live (was "Upcoming").
+- Full test suite: **35/35 passed** in 72.8 s.
+
 ## [0.0.9] - 2026-11-26
 - Task 7: Complete multimodal identification pipeline ("What is this?"): added `text_candidates` in `src/identify.py` with rapidfuzz fuzzy matching against reference library titles/alt-titles, query phrase extraction (hashtags, handles, quotes, OCR lines), and cached external searches (Wikipedia, TMDB, Jikan/AniList) in `data/cache/external_search.json`. Implemented `combine()` with configurable visual/text weights and multimodal agreement bonus, returning confidence labels (High/Medium/Low/Not sure) and evidence 'why' strings. Created `src/llm.py` with official Google Gemini Python SDK (`google-genai`, `gemini-2.5-flash`) for optional AI re-ranking. Upgraded Streamlit Tab 2 with rich result cards, uncertain guess fallback banner, scoring expander, and sidebar Gemini toggle. Added 6 unit tests with full network and SDK mocking (33/33 total tests passing).
 

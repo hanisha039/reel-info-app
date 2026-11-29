@@ -6,7 +6,7 @@ It automatically extracts, decodes, and summarizes the core signals present in v
 1. **Visual Keyframes**: Identifies major scene transitions and extracts representative snapshot frames.
 2. **Speech-to-Text (ASR)**: Transcribes spoken dialogue with timestamps using `faster-whisper`.
 3. **On-Screen Text (OCR)**: Detects, reads, and deduplicates captions, titles, and text overlays across frames using `EasyOCR`.
-4. *(Upcoming)* **Entity Identification**: Determines the subject (movie, TV show, anime, book, or product) even if unnamed.
+4. **Entity Identification ("What is this?")**: Fuses OpenCLIP (`ViT-B-32`) visual matching against a local FAISS vector index (450 titles, 1,450 reference stills) with OCR on-screen text and speech transcript fuzzy matching (`rapidfuzz`). Supports external search fallbacks (TMDB, Wikipedia, Jikan/AniList) and optional Google Gemini 2.5 Flash AI re-ranking.
 5. *(Upcoming)* **Fact-Checking & Manipulation Analysis**: Cross-verifies factual claims and flags indicators of synthetic manipulation or missing context.
 
 ---

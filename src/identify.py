@@ -305,11 +305,29 @@ def extract_promising_phrases(ocr_lines: List[str], transcript: str) -> List[str
         if len(h_clean) >= 3:
             phrases.append(h_clean)
 
+    # Common genre labels / social-media filler words that appear on reels but are
+    # NOT title names.  Skip them so they don't fuzzy-match unrelated library titles.
+    _NOISE_WORDS = {
+        "manhwa", "manga", "anime", "webtoon", "novel", "light novel",
+        "recommendation", "recommendations", "review", "reaction",
+        "watch", "follow", "like", "share", "subscribe", "comment",
+        "edit", "trailer", "clip", "scene", "episode", "ep",
+        "top", "best", "worst", "ranked", "ranking", "list",
+        "new", "latest", "update", "news", "leak",
+        "fyp", "foryou", "foryoupage", "viral", "trending",
+        "ost", "opening", "ending", "amv", "mmd",
+        "credit", "credits", "source", "repost",
+        "english", "sub", "dub", "dubbed", "subtitles",
+        "chapter", "volume", "vol",
+    }
+
     # 4. OCR lines (often clean title names or captions)
     for line in ocr_lines or []:
         line_clean = re.sub(r'[^\w\s\':-]', ' ', line).strip()
         if len(line_clean) >= 3 and not line_clean.isdigit():
-            phrases.append(line_clean)
+            # Skip if the entire line is a known noise/genre word
+            if line_clean.lower().strip() not in _NOISE_WORDS:
+                phrases.append(line_clean)
 
     # 5. Capitalized phrases from transcript (supporting lowercase connective words like 'no', 'of', 'on', 'the')
     if transcript:
@@ -566,8 +584,14 @@ def text_candidates(
 
                 score_set = fuzz.token_set_ratio(p_lower, tgt_lower)
                 score_sort = fuzz.token_sort_ratio(p_lower, tgt_lower)
-                score_partial = fuzz.partial_ratio(p_lower, tgt_lower) if min(len(p_lower), len(tgt_lower)) >= 4 else 0.0
                 score_ratio = fuzz.ratio(p_lower, tgt_lower)
+                # Only use partial_ratio for longer phrases (>= 8 chars) so that short
+                # common words like "manhwa" don't accidentally match inside long alt-titles.
+                score_partial = (
+                    fuzz.partial_ratio(p_lower, tgt_lower)
+                    if min(len(p_lower), len(tgt_lower)) >= 8
+                    else 0.0
+                )
                 match_val = max(score_set, score_sort, score_partial, score_ratio)
                 best_score = max(best_score, match_val)
 
