@@ -568,17 +568,21 @@ if "result" in st.session_state:
                 claim_type = claim_obj.get("type", "other").capitalize()
                 verification = entry.get("verification", {})
                 verdict = verification.get("verdict", "not enough info").replace("_", " ")
-                confidence = verification.get("confidence", 0.0)
+                nli_score = verification.get("nli_score", verification.get("confidence", 0.0))
                 rationale = verification.get("rationale", "")
 
                 st.subheader(f"Claim {idx}: {claim_text}")
                 st.caption(f"Type: {claim_type}")
 
-                # Two‑column layout: claim side vs evidence side
+                # Two-column layout: claim side vs evidence side
                 col_left, col_right = st.columns([1, 2])
                 with col_left:
                     st.markdown(f"**Verdict:** {verdict.title()}")
-                    st.metric("Confidence", f"{confidence:.2f}")
+                    st.metric("NLI Score", f"{nli_score:.2f}")
+                    st.caption(
+                        "NLI score = how strongly the evidence text matches the verdict, "
+                        "not the probability the claim is true."
+                    )
                     if rationale:
                         st.markdown(f"**Rationale:** {rationale}")
                 with col_right:

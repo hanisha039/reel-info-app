@@ -193,12 +193,20 @@ SEARCH_CACHE_FILE = CACHE_DIR / "external_search.json"
 
 # ── Multimodal Fusion & Scoring Weights (Task 7) ────────────────────────────
 VISUAL_WEIGHT = 0.55
-# ── Local NLI verification thresholds ────────────────────────────────────────
-# These are confidence scores (0‑1) from the cross‑encoder NLI model.
-# A snippet is considered strongly entailing if its entailment probability exceeds the threshold.
-# Similarly for contradiction. Values can be tuned after empirical testing.
-LOCAL_NLI_ENTAILMENT_THRESHOLD = 0.80  # >= 80% confidence ⇒ claim supported
-LOCAL_NLI_CONTRADICTION_THRESHOLD = 0.80  # >= 80% confidence ⇒ claim contradicted
+# ── Local NLI & Evidence Filtering Settings (Task 8C) ───────────────────────
+NLI_MODEL_NAME = "cross-encoder/nli-deberta-v3-small"
+SIMILARITY_MODEL_NAME = "sentence-transformers/all-MiniLM-L6-v2"
+
+# Evidence passage filtering threshold (cosine similarity with sentence embedding)
+# Sentences with similarity >= threshold are kept as relevant evidence
+EVIDENCE_SIMILARITY_THRESHOLD = 0.42
+
+# Confidence thresholds for Local NLI model
+LOCAL_NLI_ENTAILMENT_THRESHOLD = 0.70    # >= 70% entailment
+LOCAL_NLI_CONTRADICTION_THRESHOLD = 0.70  # >= 70% contradiction
+
+# Minimum distinct evidence sources/pages required to declare supported or contradicted
+MIN_AGREEING_SOURCES = 2
 TEXT_WEIGHT = 0.45
 MULTIMODAL_BONUS = 0.10  # Reward titles confirmed by both visual keyframes & text clues
 

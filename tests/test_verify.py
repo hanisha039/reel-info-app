@@ -18,26 +18,61 @@ def test_verify_claim_local_empty_evidence():
 
 def test_verify_claim_local_supported():
     mock_scores = {
-        "s1": {"entailment": 0.95, "contradiction": 0.02, "neutral": 0.03}
+        "The sky appears blue due to Rayleigh scattering.": {"entailment": 0.95, "contradiction": 0.02, "neutral": 0.03},
+        "Blue light is scattered more than other wavelengths in Earth atmosphere.": {"entailment": 0.92, "contradiction": 0.01, "neutral": 0.07},
     }
-    with patch("src.verify._nli_score", side_effect=lambda p, h: mock_scores.get(p, {"entailment": 0.95, "contradiction": 0.02, "neutral": 0.03})):
-        evidence = [{"snippet_id": "s1", "text": "The sky appears blue due to Rayleigh scattering."}]
+    with patch("src.verify._nli_score", side_effect=lambda p, h: mock_scores.get(p, {"entailment": 0.90, "contradiction": 0.02, "neutral": 0.08})):
+        evidence = [
+            {"snippet_id": "s1", "title": "Rayleigh Scattering", "text": "The sky appears blue due to Rayleigh scattering."},
+            {"snippet_id": "s2", "title": "Diffuse Sky Radiation", "text": "Blue light is scattered more than other wavelengths in Earth atmosphere."},
+        ]
         res = verify_claim_local("The sky is blue.", evidence)
         assert res["verdict"] == "supported"
-        assert res["confidence"] >= 0.80
+        assert res["confidence"] >= 0.70
         assert "s1" in res["evidence_ids"]
+        assert "s2" in res["evidence_ids"]
 
 
 def test_verify_claim_local_contradicted():
     mock_scores = {
-        "s2": {"entailment": 0.01, "contradiction": 0.94, "neutral": 0.05}
+        "Water boils at 100 degrees Celsius, not 50.": {"entailment": 0.01, "contradiction": 0.94, "neutral": 0.05},
+        "Under 1 atmosphere pressure, water boiling point is 100 C.": {"entailment": 0.02, "contradiction": 0.91, "neutral": 0.07},
     }
-    with patch("src.verify._nli_score", side_effect=lambda p, h: mock_scores.get(p, {"entailment": 0.01, "contradiction": 0.94, "neutral": 0.05})):
-        evidence = [{"snippet_id": "s2", "text": "Water boils at 100 degrees Celsius, not 50."}]
+    with patch("src.verify._nli_score", side_effect=lambda p, h: mock_scores.get(p, {"entailment": 0.01, "contradiction": 0.90, "neutral": 0.09})):
+        evidence = [
+            {"snippet_id": "s1", "title": "Boiling Point", "text": "Water boils at 100 degrees Celsius, not 50."},
+            {"snippet_id": "s2", "title": "Thermodynamics of Water", "text": "Under 1 atmosphere pressure, water boiling point is 100 C."},
+        ]
         res = verify_claim_local("Water boils at 50 degrees Celsius.", evidence)
         assert res["verdict"] == "contradicted"
-        assert res["confidence"] >= 0.80
+        assert res["confidence"] >= 0.70
+        assert "s1" in res["evidence_ids"]
         assert "s2" in res["evidence_ids"]
+
+
+def test_verify_claim_local_single_source_returns_not_enough_info():
+    # Task 8C rule: only 1 source entails -> not enough info
+    with patch("src.verify._nli_score", return_value={"entailment": 0.95, "contradiction": 0.02, "neutral": 0.03}):
+        evidence = [{"snippet_id": "s1", "title": "Source 1", "text": "Single strong proof."}]
+        res = verify_claim_local("Some claim", evidence)
+        assert res["verdict"] == "not enough info"
+        assert "Only 1 source entails" in res["rationale"]
+
+
+def test_verify_claim_local_conflicting_sources_returns_not_enough_info():
+    # Task 8C rule: conflict -> not enough info
+    mock_scores = {
+        "Proof A": {"entailment": 0.95, "contradiction": 0.01, "neutral": 0.04},
+        "Proof B": {"entailment": 0.01, "contradiction": 0.95, "neutral": 0.04},
+    }
+    with patch("src.verify._nli_score", side_effect=lambda p, h: mock_scores.get(p, {"entailment": 0.5, "contradiction": 0.5, "neutral": 0.0})):
+        evidence = [
+            {"snippet_id": "s1", "title": "Source A", "text": "Proof A"},
+            {"snippet_id": "s2", "title": "Source B", "text": "Proof B"},
+        ]
+        res = verify_claim_local("Controversial claim", evidence)
+        assert res["verdict"] == "not enough info"
+        assert "Conflicting evidence" in res["rationale"]
 
 
 def test_verify_claim_local_neutral():
