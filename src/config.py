@@ -193,6 +193,12 @@ SEARCH_CACHE_FILE = CACHE_DIR / "external_search.json"
 
 # ── Multimodal Fusion & Scoring Weights (Task 7) ────────────────────────────
 VISUAL_WEIGHT = 0.55
+# ── Local NLI verification thresholds ────────────────────────────────────────
+# These are confidence scores (0‑1) from the cross‑encoder NLI model.
+# A snippet is considered strongly entailing if its entailment probability exceeds the threshold.
+# Similarly for contradiction. Values can be tuned after empirical testing.
+LOCAL_NLI_ENTAILMENT_THRESHOLD = 0.80  # >= 80% confidence ⇒ claim supported
+LOCAL_NLI_CONTRADICTION_THRESHOLD = 0.80  # >= 80% confidence ⇒ claim contradicted
 TEXT_WEIGHT = 0.45
 MULTIMODAL_BONUS = 0.10  # Reward titles confirmed by both visual keyframes & text clues
 

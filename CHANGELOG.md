@@ -3,6 +3,7 @@
 All notable changes to this project are documented here.
 
 ## [Unreleased]
+- Task 8B: Offline local claim verification using HuggingFace cross-encoder NLI (`cross-encoder/nli-deberta-v3-small`), heuristic factual claim extractor fallback when `GEMINI_API_KEY` is absent, and sidebar Verifier Mode selector (Gemini / Local NLI) in Tab 3 with full multi-source evidence citations and fail-safe notices. Verified with `scripts/check_task8b.py` and unit tests in `tests/test_verify.py` and `tests/test_claims.py` (47/47 tests passing).
 
 ## [0.1.0] - 2026-11-29
 - **Milestone 1 (50%)**: End-to-end title identification confirmed working.

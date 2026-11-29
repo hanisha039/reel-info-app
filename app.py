@@ -180,6 +180,14 @@ with st.sidebar:
         )
         st.caption("ℹ️ To enable, get a free key at [aistudio.google.com](https://aistudio.google.com/) and add `GEMINI_API_KEY=...` to your `.env` file.")
 
+# ── Verifier selector (Gemini vs Local NLI) ──
+st.subheader("🔍 Verifier Mode")
+verifier_options = ["Gemini (online)", "Local NLI (offline)"]
+default_index = 0 if has_gemini_key else 1
+verifier_choice = st.radio("Select verifier", verifier_options, index=default_index)
+verifier_mode = "gemini" if verifier_choice.startswith("Gemini") else "local"
+st.session_state["verifier_mode"] = verifier_mode
+
 # ── File uploader ─────────────────────────────────────────────────────────────
 uploaded = st.file_uploader(
     "Upload a video (mp4 / mov / mkv / webm)",
@@ -226,6 +234,8 @@ if uploaded and st.button("Analyze", type="primary"):
                 identify_library=identify_lib,
                 translate_target_lang=target_lang_code,
                 enable_llm_rerank=enable_llm_rerank,
+                gemini_api_key=None,
+                verifier_mode=st.session_state.get("verifier_mode", "gemini"),
             )
     finally:
         # Never keep uploaded files permanently
@@ -543,7 +553,50 @@ if "result" in st.session_state:
             st.info("No matching visual or text clues detected for this video.")
 
     with tab3:
-        st.info("🚧 Coming soon – we'll check factual claims against trusted sources.")
+        # Evidence assistant UI
+        st.warning(
+            "**This is an evidence assistant.** It can be wrong. Read the sources yourself. "
+            "Health claims are not medical advice."
+        )
+        claims_data = data.get("claims_verification", [])
+        if not claims_data:
+            st.info("No factual claims were detected in the reel.")
+        else:
+            for idx, entry in enumerate(claims_data, start=1):
+                claim_obj = entry.get("claim", {})
+                claim_text = claim_obj.get("claim", "(missing claim)")
+                claim_type = claim_obj.get("type", "other").capitalize()
+                verification = entry.get("verification", {})
+                verdict = verification.get("verdict", "not enough info").replace("_", " ")
+                confidence = verification.get("confidence", 0.0)
+                rationale = verification.get("rationale", "")
+
+                st.subheader(f"Claim {idx}: {claim_text}")
+                st.caption(f"Type: {claim_type}")
+
+                # Two‑column layout: claim side vs evidence side
+                col_left, col_right = st.columns([1, 2])
+                with col_left:
+                    st.markdown(f"**Verdict:** {verdict.title()}")
+                    st.metric("Confidence", f"{confidence:.2f}")
+                    if rationale:
+                        st.markdown(f"**Rationale:** {rationale}")
+                with col_right:
+                    evidence_list = entry.get("evidence", [])
+                    if not evidence_list:
+                        st.caption("No evidence snippets collected.")
+                    else:
+                        for ev in evidence_list:
+                            src = ev.get("source", "")
+                            title = ev.get("title", "")
+                            url = ev.get("url", "#")
+                            snippet = ev.get("text", "")
+                            st.markdown(
+                                f"- **{src}**: [{title}]({url})\\n  {snippet}"
+                            )
+                st.divider()
+        # End of claims loop
+        st.caption("*All evidence is cached under `data/cache/`. Refresh for new results.*")
 
     with tab4:
         st.info("🚧 Coming soon – we'll flag signs of deepfakes or out-of-context video.")

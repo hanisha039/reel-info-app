@@ -1,2 +1,208 @@
-"""Claims: extract factual claims from the transcript and on-screen text."""
+"""
+src/claims.py
+Extract up to 5 atomic, checkable factual claims from a video's transcript and
+on-screen text using Gemini as the extraction engine.
 
+No Gemini key → returns [] and the UI shows a prompt to add a key.
+"""
+
+import json
+import re
+import logging
+from typing import List, Dict, Any, Optional
+
+logger = logging.getLogger(__name__)
+
+# Claim types the LLM is allowed to return
+ALLOWED_CLAIM_TYPES = {"health", "science", "history", "news", "other"}
+
+# Gemini prompt template  ─────────────────────────────────────────────────────
+_CLAIM_PROMPT = """\
+You are a fact-checking assistant. Your task is to find atomic, verifiable factual claims in a short social-media video transcript and its on-screen text captions.
+
+TRANSCRIPT (spoken words):
+{transcript}
+
+ON-SCREEN TEXT (OCR):
+{screen_text}
+
+INSTRUCTIONS:
+1. Extract up to 5 clear, specific, testable facts. Each claim must be a single, self-contained statement that can be verified against trusted sources.
+2. IGNORE opinions ("I think...", "best ever"), jokes, greetings, calls to action, promotional language, and ads.
+3. For each claim decide its type:
+   - "health"   → medical, nutrition, fitness, disease-related
+   - "science"  → physics, biology, chemistry, astronomy, technology facts
+   - "history"  → historical events, dates, people
+   - "news"     → current events, politics, business
+   - "other"    → anything else that is still a factual statement
+4. Write a short, precise search_query (≤ 10 words) that would find evidence for the claim on the web.
+5. If there are no verifiable claims, return an empty list.
+
+Return ONLY valid JSON in this exact format (no markdown, no extra keys):
+[
+  {{
+    "claim": "<Exact factual claim as stated or clearly implied>",
+    "type": "health|science|history|news|other",
+    "search_query": "<Short search string>"
+  }}
+]
+"""
+
+
+def extract_claims(
+    transcript: str,
+    screen_lines: List[str],
+    api_key: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    """
+    Use Gemini to pull up to 5 checkable factual claims from the video content.
+
+    Args:
+        transcript:  Full spoken-word transcript from faster-whisper.
+        screen_lines: OCR lines detected on-screen.
+        api_key:     Optional explicit Gemini API key (falls back to .env).
+
+    Returns:
+        List of dicts: [{claim, type, search_query}, ...]
+        Returns [] if no key is set, no content provided, or Gemini fails.
+    """
+    # Avoid a circular import – llm.py is small and always importable
+    from src.llm import get_gemini_api_key
+
+    valid_key = get_gemini_api_key(api_key)
+    if not valid_key:
+        logger.info("[claims] No GEMINI_API_KEY – using heuristic claim extraction.")
+        # Simple heuristic: extract sentences containing numbers or key factual terms.
+        # Combine transcript and screen lines into text for sentence splitting.
+        combined = "\n".join([transcript or "", "\n".join(screen_lines or [])])
+        # Split into sentences using punctuation.
+        sentences = re.split(r"(?<=[.!?])\s+", combined)
+        # Define keywords indicating factual claims.
+        factual_keywords = [
+            r"\b\d+\b",
+            r"\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|billion)\b",
+            r"\bpercent(?:age)?\b",
+            r"\bcures?\b|\bcured\b",
+            r"\bcauses?\b|\bcaused\b",
+            r"\breduces?\b|\breduced\b",
+            r"\bproven\b|\bproved\b",
+            r"\bfounded\b|\bfoundation\b",
+            r"\bestablished\b",
+            r"\bstud(?:y|ies)\b|\bresearch\b|\breport\b",
+            r"\baccording to\b|\bstatistics?\b",
+            r"\bboils?\b|\bboiled\b|\bboiling\b",
+            r"\bdegrees?\b|\bcelsius\b|\bfahrenheit\b",
+            r"\bdiscovered\b|\binvented\b",
+        ]
+        # Exclude greetings/opinions patterns.
+        exclude_patterns = [
+            r"^(?:hi|hello|hey|welcome)\b",
+            r"\bI\s+(?:think|believe|feel|love|like|prefer|hope)\b",
+            r"\bbest\s+ever\b|\bworst\s+ever\b",
+            r"\bawesome\b|\bamazing\b|\bgreat\b|\bso\s+good\b",
+            r"\b(?:should|must)\s+definitely\s+(?:watch|try|buy|see)\b",
+            r"\bhighly\s+recommend\b",
+        ]
+        claims = []
+        for sent in sentences:
+            s = sent.strip()
+            if not s:
+                continue
+            # Skip questions.
+            if s.endswith("?"):
+                continue
+            # Exclude if matches any exclude pattern.
+            if any(re.search(pat, s, flags=re.IGNORECASE) for pat in exclude_patterns):
+                continue
+            # Include if any factual keyword matches.
+            if any(re.search(pat, s, flags=re.IGNORECASE) for pat in factual_keywords):
+                # Determine type heuristically.
+                claim_type = "other"
+                health_keywords = ["cure", "cured", "cures", "disease", "health", "medical", "virus", "symptom", "treatment", "doctor", "medicine", "cancer"]
+                science_keywords = ["water", "boil", "celsius", "fahrenheit", "physics", "chemistry", "biology", "brain", "space", "planet", "solar", "energy", "gravity", "sea level"]
+                s_lower = s.lower()
+                if any(kw in s_lower for kw in health_keywords):
+                    claim_type = "health"
+                elif any(kw in s_lower for kw in science_keywords):
+                    claim_type = "science"
+                # Build claim dict.
+                claim = {
+                    "claim": s,
+                    "type": claim_type,
+                    "search_query": " ".join(s.split()[:8]),
+                }
+                claims.append(claim)
+                if len(claims) >= 5:
+                    break
+        return claims
+
+    # Nothing to work with
+    transcript = (transcript or "").strip()
+    screen_text = "\n".join(screen_lines) if screen_lines else ""
+    if not transcript and not screen_text:
+        return []
+
+    prompt = _CLAIM_PROMPT.format(
+        transcript=transcript or "(no spoken words)",
+        screen_text=screen_text or "(no on-screen text)",
+    )
+
+    try:
+        from google import genai
+        from google.genai import types
+        from src.config import GEMINI_MODEL
+
+        client = genai.Client(api_key=valid_key)
+
+        response = client.models.generate_content(
+            model=GEMINI_MODEL,
+            contents=prompt,
+            config=types.GenerateContentConfig(
+                response_mime_type="application/json",
+                temperature=0.1,
+            ),
+        )
+
+        raw = (response.text or "").strip()
+        # Strip accidental markdown code fences
+        raw = re.sub(r"^```(?:json)?\s*", "", raw)
+        raw = re.sub(r"\s*```$", "", raw)
+
+        claims = json.loads(raw)
+        return _validate_claims(claims)
+
+    except Exception as e:
+        logger.warning(f"[claims] Gemini claim extraction failed: {e}")
+        return []
+
+
+def _validate_claims(raw: Any) -> List[Dict[str, Any]]:
+    """
+    Sanitise the LLM output: ensure it's a list, each item has the required
+    keys, the type is allowed, and we return at most 5 entries.
+    """
+    if not isinstance(raw, list):
+        return []
+
+    out = []
+    for item in raw[:5]:
+        if not isinstance(item, dict):
+            continue
+        claim_text = str(item.get("claim", "")).strip()
+        claim_type = str(item.get("type", "other")).strip().lower()
+        search_query = str(item.get("search_query", claim_text[:60])).strip()
+
+        if not claim_text:
+            continue
+        if claim_type not in ALLOWED_CLAIM_TYPES:
+            claim_type = "other"
+
+        out.append(
+            {
+                "claim": claim_text,
+                "type": claim_type,
+                "search_query": search_query,
+            }
+        )
+
+    return out

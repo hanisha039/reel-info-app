@@ -107,6 +107,56 @@ def rerank_with_llm(
     )
 
 
+def verify_transcript_claims(
+    transcript: str,
+    screen_lines: Optional[List[str]] = None,
+    verifier_mode: str = "gemini",
+    gemini_api_key: Optional[str] = None,
+) -> Dict[str, Any]:
+    """
+    Extract checkable claims from transcript and on-screen lines,
+    gather evidence from trusted sources, and verify each claim
+    using either Gemini online or the local NLI model.
+
+    Returns:
+        dict with:
+          "claims": list of extracted claims,
+          "claims_verification": list of {claim, evidence, verification} dicts.
+    """
+    from src.claims import extract_claims
+    from src.evidence import collect_evidence
+    from src.verify import verify_claim, verify_claim_local
+
+    claims = extract_claims(
+        transcript=transcript,
+        screen_lines=screen_lines or [],
+        api_key=gemini_api_key,
+    )
+    claims_verification = []
+    for claim_obj in claims:
+        claim_text = claim_obj.get("claim", "")
+        claim_type = claim_obj.get("type", "other")
+        query = claim_obj.get("search_query", claim_text)
+        evidence = collect_evidence(
+            claim=claim_text,
+            claim_type=claim_type,
+            search_query=query,
+        )
+        if verifier_mode == "gemini":
+            verification = verify_claim(claim_text, evidence, api_key=gemini_api_key)
+        else:
+            verification = verify_claim_local(claim_text, evidence)
+        claims_verification.append({
+            "claim": claim_obj,
+            "evidence": evidence,
+            "verification": verification,
+        })
+    return {
+        "claims": claims,
+        "claims_verification": claims_verification,
+    }
+
+
 def analyze_video(
     video_path: str,
     max_frames: int = 8,
@@ -119,6 +169,7 @@ def analyze_video(
     translate_target_lang: Optional[str] = None,
     enable_llm_rerank: bool = False,
     gemini_api_key: Optional[str] = None,
+    verifier_mode: str = "gemini",
 ) -> dict:
     """
     Run all analysis steps on the given video file.
@@ -293,5 +344,20 @@ def analyze_video(
             "llm_rerank": None,
         }
     data["timings_seconds"]["identification"] = round(time.perf_counter() - t0, 3)
+
+    # ── Step 7: Claim extraction & verification (Evidence assistant) ───────
+    t0 = time.perf_counter()
+    try:
+        step7_res = verify_transcript_claims(
+            transcript=data.get("speech", {}).get("text", ""),
+            screen_lines=data.get("ocr", {}).get("lines", []),
+            verifier_mode=verifier_mode,
+            gemini_api_key=gemini_api_key,
+        )
+        data["claims"] = step7_res.get("claims", [])
+        data["claims_verification"] = step7_res.get("claims_verification", [])
+    except Exception as e:
+        data["errors"]["claims_verification"] = str(e)
+    data["timings_seconds"]["claims_verification"] = round(time.perf_counter() - t0, 3)
 
     return {"data": data, "frames": frames}
