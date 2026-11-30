@@ -1,6 +1,11 @@
-file,true_title,true_type,main_claim,claim_label
-example_movie.mp4,Inception,movie,none,none
-example_anime.mp4,Attack on Titan,anime,none,none
-example_manhwa.mp4,Solo Leveling,manhwa,none,none
-example_fact_true.mp4,none,none,Water boils at 100 degrees Celsius at sea level.,supported
-example_fact_false.mp4,none,none,Humans use only ten percent of their brain.,contradicted
+file,true_title,true_type,main_claim,claim_label,source_url
+example_movie.mp4,Inception,movie,none,none,
+example_anime.mp4,Attack on Titan,anime,none,none,
+example_manhwa.mp4,Solo Leveling,manhwa,none,none,
+example_fact_true.mp4,none,none,Water boils at 100 degrees Celsius at sea level.,supported,
+example_fact_false.mp4,none,none,Humans use only ten percent of their brain.,contradicted,
+Dfsrl3ttBFJ.mp4,,,,,https://www.instagram.com/reel/Dfsrl3ttBFJ/?dmpr=MTIzOW5jNG5pcDFvdg==
+DcerRLQNsuD.mp4,,,,,https://www.instagram.com/reel/DcerRLQNsuD/?lqvp=MWphaGN0eGplZnNrYQ==
+DfZp6nktn1F.mp4,,,,,https://www.instagram.com/reel/DfZp6nktn1F/?dmpr=eHExYTI1eDRyeXR2
+DdW9O43sHlV.mp4,,,,,https://www.instagram.com/reel/DdW9O43sHlV/?gwpx=MTZ4cDNpaXR2dHNudw==
+Dch3ob7zPiJ.mp4,,,,,https://www.instagram.com/reel/Dch3ob7zPiJ/?hvrq=MWc5cnhzN2t4OWd1bQ==
