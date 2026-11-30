@@ -7,7 +7,19 @@ It automatically extracts, decodes, and summarizes the core signals present in v
 2. **Speech-to-Text (ASR)**: Transcribes spoken dialogue with timestamps using `faster-whisper`.
 3. **On-Screen Text (OCR)**: Detects, reads, and deduplicates captions, titles, and text overlays across frames using `EasyOCR`.
 4. **Entity Identification ("What is this?")**: Fuses OpenCLIP (`ViT-B-32`) visual matching against a local FAISS vector index (450 titles, 1,450 reference stills) with OCR on-screen text and speech transcript fuzzy matching (`rapidfuzz`). Supports external search fallbacks (TMDB, Wikipedia, Jikan/AniList) and optional Google Gemini 2.5 Flash AI re-ranking.
-5. *(Upcoming)* **Fact-Checking & Manipulation Analysis**: Cross-verifies factual claims and flags indicators of synthetic manipulation or missing context.
+5. **Manipulation Check ("Is it manipulated?")**: First, honest baseline detecting synthetic-media signals (ViT-based deepfake classifier on face crops), video container/stream provenance metadata, and a context helper with keyframe downloads for manual reverse image search.
+
+---
+
+## Manipulation Check & Deepfake Detection Model
+
+For Task 9, the application integrates an open-source image classification model for synthetic-media signal detection:
+- **Model**: [`dima806/deepfake_vs_real_image_detection`](https://huggingface.co/dima806/deepfake_vs_real_image_detection)
+- **Architecture**: Vision Transformer (`google/vit-base-patch16-224-in21k` fine-tuned)
+- **License**: **Apache-2.0** (permissive, open source)
+- **Training Dataset**: Fine-tuned on the *140k Real and Fake Faces* dataset (70,000 real faces from Flickr-Faces-HQ / CelebA and 70,000 synthetic faces generated via StyleGAN and deepfake algorithms).
+- **Inference Strategy**: OpenCV's built-in frontal face Haar Cascade detects faces in keyframes. If a face is found, the cropped face region is classified; otherwise, the full keyframe is evaluated.
+- **Uncertainty Framing**: In accordance with project honesty rules, results are reported as uncertainty metrics (e.g. `possible synthetic-media signal: 0.xx`) and never stamped as a definitive `FAKE` label. A prominent notice warns users that compressed social media codecs degrade detector accuracy.
 
 ---
 

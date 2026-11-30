@@ -204,6 +204,19 @@ def analyze_video(
             "text_candidates": [],
             "llm_rerank": None,
         },
+        "manipulation": {
+            "synthetic": {
+                "status": "ok",
+                "average_score": 0.0,
+                "summary_label": "possible synthetic-media signal: 0.00",
+                "frame_results": [],
+            },
+            "provenance": {
+                "has_provenance": False,
+                "note": "No provenance data found. This does not mean the video is fake.",
+                "missing_fields": [],
+            },
+        },
     }
 
     frames = []
@@ -359,5 +372,27 @@ def analyze_video(
     except Exception as e:
         data["errors"]["claims_verification"] = str(e)
     data["timings_seconds"]["claims_verification"] = round(time.perf_counter() - t0, 3)
+
+    # ── Step 8: Manipulation check (Synthetic-media & Provenance) ────────────
+    t0 = time.perf_counter()
+    try:
+        from src.manipulation import check_video_manipulation
+        data["manipulation"] = check_video_manipulation(video_path, frames)
+    except Exception as e:
+        data["errors"]["manipulation"] = str(e)
+        data["manipulation"] = {
+            "synthetic": {
+                "status": f"Error: {e}",
+                "average_score": 0.0,
+                "summary_label": "possible synthetic-media signal: 0.00",
+                "frame_results": [],
+            },
+            "provenance": {
+                "has_provenance": False,
+                "note": f"Provenance check failed: {e}",
+                "missing_fields": [],
+            },
+        }
+    data["timings_seconds"]["manipulation"] = round(time.perf_counter() - t0, 3)
 
     return {"data": data, "frames": frames}

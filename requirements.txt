@@ -2,7 +2,7 @@
 # Install with: .venv\Scripts\python -m pip install -r requirements.txt
 
 streamlit
-opencv-python-headless
+opencv-python-headless<5
 numpy
 pandas
 pillow

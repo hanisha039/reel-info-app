@@ -219,3 +219,8 @@ CONFIDENCE_THRESHOLD_LOW = 0.35
 # Current recommended Google Gemini free-tier flash model
 GEMINI_MODEL = "gemini-2.5-flash"
 
+# ── Manipulation Check Settings (Task 9) ────────────────────────────────────
+# Pretrained deepfake / AI-image detector on HuggingFace (Apache-2.0, ViT-based, ~327 MB)
+DEEPFAKE_MODEL_NAME = "dima806/deepfake_vs_real_image_detection"
+
+

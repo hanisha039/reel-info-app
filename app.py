@@ -603,4 +603,125 @@ if "result" in st.session_state:
         st.caption("*All evidence is cached under `data/cache/`. Refresh for new results.*")
 
     with tab4:
-        st.info("🚧 Coming soon – we'll flag signs of deepfakes or out-of-context video.")
+        # ── Banner at the top (Task 9 constraint) ────────────────────────────
+        st.warning(
+            "⚠️ **Notice**: Detectors are unreliable on compressed social-media videos. "
+            "Treat these as weak signals, not proof."
+        )
+
+        manip_data = data.get("manipulation", {})
+        synthetic_info = manip_data.get("synthetic", {})
+        provenance = manip_data.get("provenance", {})
+
+        # ── Part A: Synthetic-Media Signal ───────────────────────────────────
+        st.subheader("A) Synthetic-Media Signal")
+        avg_score = synthetic_info.get("average_score", 0.0)
+        summary_label = synthetic_info.get("summary_label", f"possible synthetic-media signal: {avg_score:.2f}")
+
+        col_m1, col_m2 = st.columns([1, 2])
+        with col_m1:
+            st.metric("Synthetic Media Signal", f"{avg_score:.2f}")
+            st.caption(f"**{summary_label}**")
+        with col_m2:
+            st.info(
+                "Detects faces via OpenCV Haar cascade and evaluates face crops (or full frames) "
+                "with an open-weights Vision Transformer image classifier (`dima806/deepfake_vs_real_image_detection`). "
+                "Output is worded strictly as an uncertainty signal, never as a definitive 'FAKE' label."
+            )
+
+        frame_results = synthetic_info.get("frame_results", [])
+        if frame_results:
+            with st.expander("🔍 Per-Keyframe Analysis & Scores", expanded=True):
+                n_cols = min(len(frame_results), 4) if frame_results else 1
+                cols = st.columns(n_cols)
+                for idx, fr in enumerate(frame_results):
+                    col = cols[idx % n_cols]
+                    with col:
+                        if idx < len(frames):
+                            t, img_bgr = frames[idx]
+                            img_rgb = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2RGB)
+                            st.image(img_rgb, caption=f"Frame {idx+1} ({fr.get('timestamp', 0):.1f}s)", use_container_width=True)
+                        face_str = f"👤 {fr.get('face_count', 0)} face(s) cropped" if fr.get("face_detected") else "🖼️ Full frame analysed"
+                        st.markdown(f"**{face_str}**")
+                        st.markdown(f"`{fr.get('label', 'signal: 0.00')}`")
+
+        st.divider()
+
+        # ── Part B: Provenance and Metadata ──────────────────────────────────
+        st.subheader("B) Provenance & Metadata")
+        note = provenance.get("note", "No provenance data found. This does not mean the video is fake.")
+        has_prov = provenance.get("has_provenance", False)
+
+        if has_prov:
+            st.success(f"✓ {note}")
+        else:
+            st.warning(f"ℹ️ **{note}**")
+
+        col_p1, col_p2 = st.columns(2)
+        with col_p1:
+            st.markdown("**Container & Stream Properties:**")
+            v_stream = provenance.get("video_stream", {})
+            st.markdown(f"- **Resolution**: `{v_stream.get('resolution', 'Unknown')}`")
+            st.markdown(f"- **Frame Rate**: `{v_stream.get('frame_rate', 'Unknown')} fps`")
+            st.markdown(f"- **Codec**: `{v_stream.get('codec', 'Unknown')}`")
+            c_meta = provenance.get("container_metadata", {})
+            encoder = c_meta.get("encoder", "Unknown")
+            st.markdown(f"- **Encoder**: `{encoder}`")
+        with col_p2:
+            st.markdown("**Missing Provenance Fields:**")
+            missing = provenance.get("missing_fields", [])
+            if missing:
+                for m in missing:
+                    st.markdown(f"- ❓ {m}")
+            else:
+                st.markdown("All standard provenance fields are present.")
+        st.caption("Re-uploaded or edited social media reels typically have stripped camera and GPS metadata.")
+
+        st.divider()
+
+        # ── Part C: Context Helper & Reverse Image Search ────────────────────
+        st.subheader("C) Context Helper & Reverse Search")
+        st.markdown(
+            "Automated reverse search APIs are not free. Use this manual verification workflow:"
+        )
+        st.markdown(
+            """
+            1. **Download a keyframe** below.
+            2. Upload it to **Google Lens**, **TinEye**, or **Yandex Images**, or paste it into the **InVID-WeVerify** browser extension.
+            3. **Compare**: Check the earliest date of publication, original event location, and what context was cropped or cut.
+            """
+        )
+
+        if frames:
+            st.markdown("**Keyframe Downloads for Reverse Search:**")
+            n_cols = min(len(frames), 4)
+            kf_cols = st.columns(n_cols)
+            for idx, (t, img_bgr) in enumerate(frames):
+                col = kf_cols[idx % n_cols]
+                with col:
+                    img_rgb = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2RGB)
+                    st.image(img_rgb, caption=f"Keyframe {idx+1} ({t:.1f}s)", use_container_width=True)
+                    is_success, buffer = cv2.imencode(".jpg", img_bgr)
+                    if is_success:
+                        st.download_button(
+                            label=f"⬇️ Download #{idx+1}",
+                            data=buffer.tobytes(),
+                            file_name=f"keyframe_{idx+1}_{t:.1f}s.jpg",
+                            mime="image/jpeg",
+                            key=f"dl_kf_{idx}",
+                        )
+
+        st.markdown("---")
+        st.markdown("### What Reliable Sources Say")
+        claims_verification = data.get("claims_verification", [])
+        if claims_verification:
+            st.markdown("Fact-checked claims and evidence retrieved from Tab 3:")
+            for c_idx, cv in enumerate(claims_verification, 1):
+                c_text = cv.get("claim", {}).get("claim", "")
+                v_verdict = cv.get("verification", {}).get("verdict", "not enough info")
+                v_score = cv.get("verification", {}).get("nli_score", cv.get("verification", {}).get("confidence", 0.0))
+                v_rat = cv.get("verification", {}).get("rationale", "")
+                badge = "🟢 Supported" if v_verdict == "supported" else "🔴 Contradicted" if v_verdict == "contradicted" else "🟡 Not Enough Info"
+                st.markdown(f"- **Claim {c_idx}**: *\"{c_text}\"* — **{badge}** (NLI Score: `{v_score:.2f}`)\n  _{v_rat}_")
+        else:
+            st.info("No factual claims were identified or checked for this clip in Tab 3.")
