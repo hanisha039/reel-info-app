@@ -147,6 +147,33 @@ reel-info-app/
 
 ---
 
+## How to evaluate
+
+1. Place your labeled test reels (`.mp4`, `.mov`, etc.) inside `eval/videos/` (around 20 reels recommended for reliable numbers).
+2. Add one row per reel to `eval/labels.csv` with columns:
+   - `file`: filename inside `eval/videos/`
+   - `true_title`: exact title (or `none` if the clip is not about a movie/TV/anime/manhwa/book)
+   - `true_type`: `movie`, `tv`, `anime`, `manhwa`, `book`, or `none`
+   - `main_claim`: primary factual claim spoken or shown (or `none`)
+   - `claim_label`: `supported`, `contradicted`, `not enough info`, or `none`
+3. Run the evaluation script:
+   ```powershell
+   # Standard run (with Gemini LLM rerank & online verifier if GEMINI_API_KEY is set)
+   .venv\Scripts\python.exe scripts/run_eval.py
+
+   # Offline / no-LLM run (uses local NLI & disables Gemini rerank)
+   .venv\Scripts\python.exe scripts/run_eval.py --no-llm
+
+   # Run both modes back-to-back and generate a side-by-side comparison
+   .venv\Scripts\python.exe scripts/run_eval.py --compare
+   ```
+4. Inspect the generated outputs:
+   - `eval/results.csv`: per-video top-3 predictions, scores, claim verdict, runtime, and errors.
+   - `eval/report.md`: Top-1 / Top-3 accuracy, visual vs text vs combined ablation table, claim agreement & confusion matrix, runtime stats, failures list, and LLM vs `--no-llm` comparison.
+   - `eval/accuracy.png`: bar chart of identification and claim accuracy.
+
+---
+
 ## Known Limits
 
 - **First-run model downloads**: On the very first run, weights for `faster-whisper` and `EasyOCR` detection/recognition networks are downloaded from HuggingFace and PyTorch Hub into `data/models/`. First-run execution will take a couple of minutes depending on network bandwidth; subsequent runs load instantly from local disk.

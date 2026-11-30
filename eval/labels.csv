@@ -1,0 +1,6 @@
+file,true_title,true_type,main_claim,claim_label
+example_movie.mp4,Inception,movie,none,none
+example_anime.mp4,Attack on Titan,anime,none,none
+example_manhwa.mp4,Solo Leveling,manhwa,none,none
+example_fact_true.mp4,none,none,Water boils at 100 degrees Celsius at sea level.,supported
+example_fact_false.mp4,none,none,Humans use only ten percent of their brain.,contradicted

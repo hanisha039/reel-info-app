@@ -1,0 +1,1 @@
+file,mode,true_title,true_type,main_claim,claim_label,top1_title,top1_score,top2_title,top2_score,top3_title,top3_score,llm_rerank_title,visual_top1,text_top1,top1_correct,top3_correct,pred_claim,pred_verdict,claim_correct,runtime_seconds,errors,combined_titles,visual_titles,text_titles
