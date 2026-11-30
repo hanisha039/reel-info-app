@@ -36,6 +36,8 @@ import streamlit as st
 
 from src.pipeline import (
     analyze_video,
+    analyze_image,
+    analyze_link,
     load_whisper_model,
     load_ocr_reader,
     load_identify_library,
@@ -188,43 +190,124 @@ verifier_choice = st.radio("Select verifier", verifier_options, index=default_in
 verifier_mode = "gemini" if verifier_choice.startswith("Gemini") else "local"
 st.session_state["verifier_mode"] = verifier_mode
 
-# ── File uploader ─────────────────────────────────────────────────────────────
-uploaded = st.file_uploader(
-    "Upload a video (mp4 / mov / mkv / webm)",
-    type=["mp4", "mov", "mkv", "webm"],
+# ── Input Mode Selector (Video / Photo / Link) ───────────────────────────────
+st.subheader("📥 Choose Input")
+input_mode = st.radio(
+    "Input source",
+    options=["🎬 Upload a Video", "🖼️ Upload a Photo", "🔗 Paste a Link"],
+    horizontal=True,
+    label_visibility="collapsed",
 )
 
-# Show the video preview as soon as a file is chosen
-if uploaded:
-    st.video(uploaded)
+uploaded_video = None
+uploaded_photo = None
+link_url = ""
+
+if input_mode == "🎬 Upload a Video":
+    uploaded_video = st.file_uploader(
+        "Upload a video (mp4 / mov / mkv / webm)",
+        type=["mp4", "mov", "mkv", "webm"],
+    )
+    if uploaded_video:
+        st.video(uploaded_video)
+
+elif input_mode == "🖼️ Upload a Photo":
+    uploaded_photo = st.file_uploader(
+        "Upload a photo or screenshot (jpg / jpeg / png / webp / bmp)",
+        type=["jpg", "jpeg", "png", "webp", "bmp"],
+    )
+    if uploaded_photo:
+        st.image(uploaded_photo, caption="Uploaded Photo", width=360)
+
+else:
+    link_url = st.text_input(
+        "Paste a video, photo, or article URL",
+        placeholder="https://example.com/reel.mp4 or https://en.wikipedia.org/wiki/...",
+    )
+    st.caption(
+        "ℹ️ Supports direct video/image links (`.mp4`, `.jpg`, `.png`, etc.) and public web pages. "
+        "For sites behind a login wall (like Instagram or TikTok), download the clip or screenshot and upload it above."
+    )
 
 # ── Analyze button ────────────────────────────────────────────────────
-if uploaded and st.button("Analyze", type="primary"):
-    # Save the upload to a temp file (deleted when analysis finishes)
-    tmp_path = save_upload_to_temp(uploaded)
-    try:
-        # Load models (cached with st.cache_resource)
-        with st.spinner(f"Loading '{speech_model_size}' speech model (first run downloads ~150 MB)..."):
+ready_to_analyze = bool(uploaded_video or uploaded_photo or link_url.strip())
+if ready_to_analyze and st.button("Analyze", type="primary"):
+    with st.spinner("Loading OCR model (first run downloads models)..."):
+        try:
+            ocr_reader = get_ocr_reader(ocr_languages)
+        except Exception:
+            ocr_reader = None
+
+    with st.spinner("Loading reference library & vision model..."):
+        try:
+            identify_lib = get_identify_library()
+        except Exception:
+            identify_lib = None
+
+    if uploaded_video is not None:
+        tmp_path = save_upload_to_temp(uploaded_video)
+        try:
+            with st.spinner(f"Loading '{speech_model_size}' speech model (first run downloads ~150 MB)..."):
+                try:
+                    whisper_model = get_speech_model(speech_model_size)
+                except Exception:
+                    whisper_model = None
+
+            with st.spinner("Analysing video (frames + speech + OCR + multimodal identification)..."):
+                result = analyze_video(
+                    tmp_path,
+                    max_frames=max_frames,
+                    whisper_model=whisper_model,
+                    speech_model_size=speech_model_size,
+                    speech_language=speech_language_code,
+                    ocr_reader=ocr_reader,
+                    ocr_languages=ocr_languages,
+                    identify_library=identify_lib,
+                    translate_target_lang=target_lang_code,
+                    enable_llm_rerank=enable_llm_rerank,
+                    gemini_api_key=None,
+                    verifier_mode=st.session_state.get("verifier_mode", "gemini"),
+                )
+        finally:
+            try:
+                Path(tmp_path).unlink(missing_ok=True)
+            except Exception:
+                pass
+        st.session_state["result"] = result
+        st.session_state["filename"] = uploaded_video.name
+
+    elif uploaded_photo is not None:
+        tmp_path = save_upload_to_temp(uploaded_photo)
+        try:
+            with st.spinner("Analysing photo (OCR + visual identification + claim & manipulation check)..."):
+                result = analyze_image(
+                    tmp_path,
+                    ocr_reader=ocr_reader,
+                    ocr_languages=ocr_languages,
+                    identify_library=identify_lib,
+                    translate_target_lang=target_lang_code,
+                    enable_llm_rerank=enable_llm_rerank,
+                    gemini_api_key=None,
+                    verifier_mode=st.session_state.get("verifier_mode", "gemini"),
+                )
+        finally:
+            try:
+                Path(tmp_path).unlink(missing_ok=True)
+            except Exception:
+                pass
+        st.session_state["result"] = result
+        st.session_state["filename"] = uploaded_photo.name
+
+    elif link_url.strip():
+        with st.spinner(f"Loading '{speech_model_size}' speech model (if link is a video)..."):
             try:
                 whisper_model = get_speech_model(speech_model_size)
-            except Exception as e:
+            except Exception:
                 whisper_model = None
 
-        with st.spinner("Loading OCR model (first run downloads models)..."):
-            try:
-                ocr_reader = get_ocr_reader(ocr_languages)
-            except Exception as e:
-                ocr_reader = None
-
-        with st.spinner("Loading reference library & vision model..."):
-            try:
-                identify_lib = get_identify_library()
-            except Exception:
-                identify_lib = None
-
-        with st.spinner("Analysing video (frames + speech + OCR + multimodal identification)..."):
-            result = analyze_video(
-                tmp_path,
+        with st.spinner("Fetching link and running analysis..."):
+            result = analyze_link(
+                link_url.strip(),
                 max_frames=max_frames,
                 whisper_model=whisper_model,
                 speech_model_size=speech_model_size,
@@ -237,16 +320,8 @@ if uploaded and st.button("Analyze", type="primary"):
                 gemini_api_key=None,
                 verifier_mode=st.session_state.get("verifier_mode", "gemini"),
             )
-    finally:
-        # Never keep uploaded files permanently
-        try:
-            Path(tmp_path).unlink(missing_ok=True)
-        except Exception:
-            pass
-
-    # Persist results so the page doesn't reset on widget interaction
-    st.session_state["result"] = result
-    st.session_state["filename"] = uploaded.name
+        st.session_state["result"] = result
+        st.session_state["filename"] = link_url.strip()
 
 # ── Display results ───────────────────────────────────────────────────────────
 if "result" in st.session_state:

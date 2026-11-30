@@ -325,3 +325,79 @@ def check_video_manipulation(
         "synthetic": synthetic_res,
         "provenance": provenance_res,
     }
+
+
+def extract_image_provenance(image_path: str) -> Dict[str, Any]:
+    """Inspect image EXIF/metadata using Pillow, highlighting missing provenance."""
+    result: Dict[str, Any] = {
+        "has_provenance": False,
+        "note": "No provenance data found. This does not mean the image is fake.",
+        "container_metadata": {},
+        "video_stream": {},
+        "missing_fields": [],
+    }
+    if not image_path or not os.path.exists(image_path):
+        result["note"] = "Image file not found."
+        return result
+
+    try:
+        from PIL import Image, ExifTags
+
+        with Image.open(image_path) as img:
+            w, h = img.size
+            fmt = img.format or "Unknown"
+            exif_raw = img.getexif()
+            exif_dict = {}
+            if exif_raw:
+                for tag_id, val in exif_raw.items():
+                    tag_name = ExifTags.TAGS.get(tag_id, str(tag_id))
+                    exif_dict[str(tag_name)] = str(val)[:200]
+
+        result["container_metadata"] = {
+            "encoder": exif_dict.get("Software", "Unknown"),
+            **exif_dict,
+        }
+        result["video_stream"] = {
+            "codec": fmt,
+            "width": w,
+            "height": h,
+            "resolution": f"{w}x{h}",
+            "frame_rate": "N/A (image)",
+        }
+
+        keys_lower = " ".join(k.lower() for k in exif_dict.keys())
+        missing = []
+        if not any(k in keys_lower for k in ("datetime", "date")):
+            missing.append("Creation timestamp / original recording date")
+        if not any(k in keys_lower for k in ("make", "model", "camera", "lens")):
+            missing.append("Camera hardware / recording device make and model")
+        if "gps" not in keys_lower:
+            missing.append("Geolocation / GPS tags")
+        if not any(k in keys_lower for k in ("artist", "author", "copyright")):
+            missing.append("Original author or copyright provenance")
+
+        result["missing_fields"] = missing
+        has_prov = any(
+            k in keys_lower for k in ("make", "model", "datetimeoriginal", "gps", "artist", "copyright")
+        )
+        result["has_provenance"] = has_prov
+        if has_prov:
+            result["note"] = "Some camera or authoring EXIF tags were found in image metadata."
+        else:
+            result["note"] = "No provenance data found. This does not mean the image is fake."
+    except Exception as e:
+        logger.warning(f"[manipulation] Image metadata extraction failed: {e}")
+        result["note"] = f"Metadata extraction failed: {e}"
+
+    return result
+
+
+def check_image_manipulation(
+    image_path: str,
+    frames: List[Tuple[float, np.ndarray]],
+) -> Dict[str, Any]:
+    """Run synthetic-media detection and EXIF provenance check on a photo."""
+    return {
+        "synthetic": analyze_keyframes_synthetic(frames),
+        "provenance": extract_image_provenance(image_path),
+    }
