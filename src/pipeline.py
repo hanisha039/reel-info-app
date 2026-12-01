@@ -125,6 +125,28 @@ def get_title_info(
     )
 
 
+def ask_assistant(
+    question: str,
+    result_data: Optional[Dict[str, Any]] = None,
+    info_panel_data: Optional[Dict[str, Any]] = None,
+    selected_title: str = "",
+    chat_history: Optional[List[Dict[str, Any]]] = None,
+    enable_google_search_grounding: bool = False,
+    gemini_api_key: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Answer a user question in Tab 5 (Ask) using video context and public sources."""
+    from src.ask import answer_question
+    return answer_question(
+        question=question,
+        result_data=result_data,
+        info_panel_data=info_panel_data,
+        selected_title=selected_title,
+        chat_history=chat_history,
+        enable_google_search_grounding=enable_google_search_grounding,
+        api_key=gemini_api_key,
+    )
+
+
 def verify_transcript_claims(
     transcript: str,
     screen_lines: Optional[List[str]] = None,

@@ -45,6 +45,7 @@ from src.pipeline import (
     check_has_gemini_key,
     rerank_with_llm,
     get_title_info,
+    ask_assistant,
     SPEECH_LANGUAGES,
     OCR_LANGUAGES,
     LANGUAGE_NAME_MAP,
@@ -182,6 +183,15 @@ with st.sidebar:
             help="Requires GEMINI_API_KEY in .env",
         )
         st.caption("ℹ️ To enable, get a free key at [aistudio.google.com](https://aistudio.google.com/) and add `GEMINI_API_KEY=...` to your `.env` file.")
+
+    # ── Task C: Ask Grounding Setting ──
+    st.subheader("💬 Ask Assistant (Tab 5)")
+    enable_ask_grounding = st.checkbox(
+        "Ground Ask with Google Search (Gemini)",
+        value=False,
+        disabled=not has_gemini_key,
+        help="Optional: lets Gemini use Google Search grounding for general questions when GEMINI_API_KEY is set. Default OFF.",
+    )
 
 # ── Verifier selector (Gemini vs Local NLI) ──
 st.subheader("🔍 Verifier Mode")
@@ -335,11 +345,12 @@ if "result" in st.session_state:
         st.warning(f"⚠️ {step}: {msg}")
 
     # ── Tabs ──────────────────────────────────────────────────────────────────
-    tab1, tab2, tab3, tab4 = st.tabs([
+    tab1, tab2, tab3, tab4, tab5 = st.tabs([
         "1 – Signals",
         "2 – What is this?",
         "3 – Is it accurate?",
         "4 – Manipulation check",
+        "5 – Ask",
     ])
 
     # ── Tab 1: Signals ────────────────────────────────────────────────────────
@@ -996,3 +1007,94 @@ if "result" in st.session_state:
                 st.markdown(f"- **Claim {c_idx}**: *\"{c_text}\"* — **{badge}** (NLI Score: `{v_score:.2f}`)\n  _{v_rat}_")
         else:
             st.info("No factual claims were identified or checked for this clip in Tab 3.")
+
+
+def _render_ask_tab(result_data: dict | None, enable_grounding: bool) -> None:
+    """Render the '5 – Ask' chat interface (works both with and without an uploaded video)."""
+    st.subheader("💬 Ask")
+    st.caption(
+        "Ask questions about the current video, its identified title, or general topics. "
+        "Answers use only the analyzed video signals and official public sources."
+    )
+
+    history = st.session_state.setdefault("ask_history", [])
+    col_q, col_clr = st.columns([5, 1])
+    with col_clr:
+        if st.button("🗑️ Clear chat", key="ask_clear_btn"):
+            st.session_state["ask_history"] = []
+            st.rerun()
+
+    suggested = [
+        "What is this video about?",
+        "Who made it?",
+        "Where can I watch or read it?",
+        "Is the claim in the video true?",
+    ]
+    s_cols = st.columns(len(suggested))
+    clicked_suggestion = None
+    for idx, q_text in enumerate(suggested):
+        with s_cols[idx]:
+            if st.button(q_text, key=f"ask_sug_{idx}", use_container_width=True):
+                clicked_suggestion = q_text
+
+    # Display chat history
+    for msg in history:
+        with st.chat_message(msg["role"]):
+            st.markdown(msg["content"])
+            if msg["role"] == "assistant" and msg.get("sources"):
+                src_md = " • ".join(
+                    f"[{s['name']}]({s['url']})" if s.get("url") else s["name"]
+                    for s in msg["sources"]
+                )
+                st.caption(f"**Sources used:** {src_md}")
+
+    prompt_text = st.chat_input("Ask a question about this video or any title...", key="ask_chat_input")
+    user_question = clicked_suggestion or prompt_text
+
+    if user_question:
+        history.append({"role": "user", "content": user_question})
+        with st.chat_message("user"):
+            st.markdown(user_question)
+
+        # Pull active info panel data if a candidate was loaded in Tab 2
+        info_cache = st.session_state.get("info_panel_cache", {})
+        selected_title = ""
+        info_panel_data = None
+        if result_data:
+            top_c = (result_data.get("identification") or {}).get("top_candidate") or {}
+            selected_title = top_c.get("title", "")
+            c_key = f"{str(top_c.get('type', '')).lower()}:{selected_title.lower()}"
+            info_panel_data = info_cache.get(c_key) or (next(iter(info_cache.values()), None) if info_cache else None)
+
+        with st.chat_message("assistant"):
+            with st.spinner("Searching available context & sources..."):
+                reply = ask_assistant(
+                    question=user_question,
+                    result_data=result_data,
+                    info_panel_data=info_panel_data,
+                    selected_title=selected_title,
+                    chat_history=history[:-1],
+                    enable_google_search_grounding=enable_grounding,
+                )
+            st.markdown(reply["answer"])
+            if reply.get("sources_used"):
+                src_md = " • ".join(
+                    f"[{s['name']}]({s['url']})" if s.get("url") else s["name"]
+                    for s in reply["sources_used"]
+                )
+                st.caption(f"**Sources used:** {src_md}")
+
+        history.append({
+            "role": "assistant",
+            "content": reply["answer"],
+            "sources": reply.get("sources_used", []),
+        })
+
+
+if "result" in st.session_state:
+    with tab5:
+        _render_ask_tab(st.session_state["result"]["data"], enable_ask_grounding)
+else:
+    (tab5_standalone,) = st.tabs(["5 – Ask"])
+    with tab5_standalone:
+        _render_ask_tab(None, enable_ask_grounding)

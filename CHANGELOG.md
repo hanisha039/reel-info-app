@@ -3,6 +3,7 @@
 All notable changes to this project are documented here.
 
 ## [Unreleased]
+- Task C: Added `src/ask.py`, `ask_assistant()` in `src/pipeline.py`, Tab `5 – Ask` chat UI (with suggested questions, Clear chat, pre-upload general Q&A, source links, medical/legal disclaimer, and optional Gemini Google Search grounding toggle in sidebar), local `all-MiniLM-L6-v2` fallback, and mocked unit tests in `tests/test_ask.py`.
 - Task B: Added multi-source title info panel (`src/info_sources.py`, `get_title_info` in `src/pipeline.py`, and Tab 2 info card in `app.py`) using Wikipedia REST, Wikidata, AniList, Jikan (rate-limited), TMDB (with attribution), Open Library, Google Books, plain search links, `data/cache/info_panel_cache.json`, optional Gemini source-tagged summary, and mocked unit tests in `tests/test_info_sources.py`.
 - Task A: Added `classify_content_type()` (combining text cues, zero-shot OpenCLIP prompts, and candidate types), Open Library / Google Books / AniList Manga APIs with content-type-aware routing, content-type chip in Tab 2, and mocked unit tests in `tests/test_identify.py`.
 - Task 11: Final polish — updated `README.md` with Mermaid architecture diagram, real `eval/report.md` results table, and limitations/ethics; added `docs/DEMO_SCRIPT.md` and `docs/VIVA_QA.md`; verified clean `pip install -r requirements.txt` in a fresh temporary venv.
