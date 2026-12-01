@@ -44,6 +44,7 @@ from src.pipeline import (
     save_upload_to_temp,
     check_has_gemini_key,
     rerank_with_llm,
+    get_title_info,
     SPEECH_LANGUAGES,
     OCR_LANGUAGES,
     LANGUAGE_NAME_MAP,
@@ -637,6 +638,187 @@ if "result" in st.session_state:
                     })
                 df_scores = pd.DataFrame(score_rows)
                 st.dataframe(df_scores, width="stretch", hide_index=True)
+
+            # ── Task B: Multi-Source Information Panel ─────────────────────────
+            st.divider()
+            st.subheader("📚 Full Title Information")
+            cand_options = []
+            for rank, c in enumerate(combined_candidates[:5], start=1):
+                c_title = c.get("title", "Unknown")
+                c_type = str(c.get("type", "unknown"))
+                c_year = f" ({c['year']})" if c.get("year") else ""
+                cand_options.append((f"{rank}. {c_title}{c_year} [{c_type}]", c))
+
+            is_high_top = bool(top_cand and top_cand.get("confidence") == "High")
+            if is_high_top:
+                labels = [lbl for lbl, _ in cand_options]
+                selected_label = st.selectbox(
+                    "Showing full info for top High-Confidence match (or pick another candidate):",
+                    options=labels,
+                    index=0,
+                    key="tab2_info_cand_select",
+                )
+                selected_cand = dict(cand_options)[selected_label]
+            else:
+                labels = ["(Pick a candidate to load full info...)"] + [lbl for lbl, _ in cand_options]
+                selected_label = st.selectbox(
+                    "Pick a candidate to load full info from official sources:",
+                    options=labels,
+                    index=0,
+                    key="tab2_info_cand_select",
+                )
+                selected_cand = dict(cand_options).get(selected_label)
+
+            if selected_cand:
+                sel_title = selected_cand.get("title", "")
+                sel_type = str(selected_cand.get("type", ""))
+                info_cache = st.session_state.setdefault("info_panel_cache", {})
+                cache_k = f"{sel_type.lower()}:{sel_title.lower()}"
+
+                col_ref1, col_ref2 = st.columns([4, 1])
+                with col_ref2:
+                    refresh_clicked = st.button("🔄 Refresh Info", key="tab2_refresh_info")
+
+                if refresh_clicked or cache_k not in info_cache:
+                    with st.spinner(f"Fetching details for '{sel_title}' from official sources..."):
+                        try:
+                            info_cache[cache_k] = get_title_info(
+                                title=sel_title,
+                                media_type=sel_type,
+                                force_refresh=refresh_clicked,
+                            )
+                        except Exception as e:
+                            info_cache[cache_k] = {
+                                "title": sel_title,
+                                "type": sel_type or "not found",
+                                "year": "not found",
+                                "synopsis": "not found",
+                                "genres": [],
+                                "creators_or_cast": [],
+                                "ratings": [],
+                                "status": "not found",
+                                "details": {},
+                                "where_to_watch_or_read": [],
+                                "search_links": [],
+                                "images": [],
+                                "sources": [{"name": "Pipeline", "url": "", "status": "error", "note": str(e)}],
+                                "disagreements": [],
+                                "tmdb_attribution": "",
+                                "ai_summary": {"text": "not found", "mode": "fallback", "sources_used": []},
+                            }
+
+                info_data = info_cache.get(cache_k) or {}
+                with st.container(border=True):
+                    # 1. Overview
+                    st.markdown("#### 📖 Overview")
+                    ov_col1, ov_col2 = st.columns([1, 4])
+                    with ov_col1:
+                        imgs = info_data.get("images") or []
+                        if imgs and imgs[0].get("url"):
+                            st.image(imgs[0]["url"], width="stretch")
+                        else:
+                            st.markdown(
+                                "<div style='text-align:center; font-size:48px; padding:18px 0;'>📚</div>",
+                                unsafe_allow_html=True,
+                            )
+                    with ov_col2:
+                        st.markdown(
+                            f"**{info_data.get('title', 'not found')}** &nbsp;|&nbsp; "
+                            f"**Type:** `{info_data.get('type', 'not found')}` &nbsp;|&nbsp; "
+                            f"**Year:** `{info_data.get('year', 'not found')}` &nbsp;|&nbsp; "
+                            f"**Status:** `{info_data.get('status', 'not found')}`"
+                        )
+                        ai_sum = info_data.get("ai_summary") or {}
+                        sum_text = ai_sum.get("text") or info_data.get("synopsis") or "not found"
+                        mode_tag = "🤖 AI Summary (from collected sources)" if ai_sum.get("mode") == "gemini" else "📝 Synopsis"
+                        st.markdown(f"**{mode_tag}:** {sum_text}")
+
+                        ratings = info_data.get("ratings") or []
+                        if ratings:
+                            r_str = " • ".join(
+                                f"[{r['source']}]({r['url']}): `{r['score']}`" if r.get("url") else f"{r['source']}: `{r['score']}`"
+                                for r in ratings
+                            )
+                            st.markdown(f"**Ratings:** {r_str}")
+                        else:
+                            st.markdown("**Ratings:** `not found`")
+
+                        for dis in info_data.get("disagreements") or []:
+                            st.caption(f"⚖️ Note: {dis}")
+
+                    # 2. Details
+                    st.markdown("#### 🧩 Details")
+                    genres_list = info_data.get("genres") or []
+                    if genres_list:
+                        g_str = ", ".join(f"{g['name']} ({g['source']})" for g in genres_list[:10])
+                        st.markdown(f"**Genres / Subjects:** {g_str}")
+                    else:
+                        st.markdown("**Genres / Subjects:** `not found`")
+
+                    people_list = info_data.get("creators_or_cast") or []
+                    if people_list:
+                        p_str = ", ".join(f"{p['name']} ({p['role']}, {p['source']})" for p in people_list[:10])
+                        st.markdown(f"**Creators / Cast:** {p_str}")
+                    else:
+                        st.markdown("**Creators / Cast:** `not found`")
+
+                    det = info_data.get("details") or {}
+                    ep_val = det.get("episodes", "not found")
+                    ch_val = det.get("chapters", "not found")
+                    rt_val = det.get("runtime", "not found")
+                    site_val = det.get("official_website", "not found")
+                    ext_val = det.get("external_ids", "not found")
+                    st.markdown(
+                        f"**Episodes:** `{ep_val}` &nbsp;|&nbsp; "
+                        f"**Chapters:** `{ch_val}` &nbsp;|&nbsp; "
+                        f"**Runtime:** `{rt_val}`"
+                    )
+                    if site_val and site_val != "not found":
+                        st.markdown(f"**Official Website:** [{site_val}]({site_val})")
+                    else:
+                        st.markdown("**Official Website:** `not found`")
+                    if isinstance(ext_val, dict) and ext_val:
+                        ext_str = " • ".join(f"{k}: `{v}`" for k, v in ext_val.items())
+                        st.markdown(f"**External IDs:** {ext_str}")
+
+                    # 3. Where to watch or read
+                    st.markdown("#### 📺 Where to Watch or Read")
+                    providers = info_data.get("where_to_watch_or_read") or []
+                    if providers:
+                        prov_str = " • ".join(
+                            f"[{p['name']} ({p['kind']})]({p['url']}) _via {p['source']}_"
+                            for p in providers[:10]
+                        )
+                        st.markdown(prov_str)
+                    else:
+                        st.caption("No direct streaming or reading links returned by official APIs.")
+
+                    search_links = info_data.get("search_links") or []
+                    if search_links:
+                        sl_str = " • ".join(f"[{sl['label']}]({sl['url']})" for sl in search_links)
+                        st.markdown(f"**Search links:** {sl_str}")
+
+                    if info_data.get("tmdb_attribution"):
+                        st.caption(f"ℹ️ {info_data['tmdb_attribution']}")
+
+                    # 4. Sources
+                    st.markdown("#### 🔗 Sources")
+                    sources_list = info_data.get("sources") or []
+                    if sources_list:
+                        ok_parts = []
+                        err_parts = []
+                        for s in sources_list:
+                            if s.get("status") == "ok":
+                                link_md = f"[{s['name']}]({s['url']})" if s.get("url") else s["name"]
+                                ok_parts.append(f"✅ {link_md}")
+                            else:
+                                err_parts.append(f"⚠️ {s['name']}: {s.get('note', 'unavailable')}")
+                        if ok_parts:
+                            st.markdown(" • ".join(ok_parts))
+                        for enote in err_parts:
+                            st.caption(enote)
+                    else:
+                        st.caption("No sources queried.")
 
         elif visual_status == "ok":
             st.info("No matching visual or text clues detected for this video.")

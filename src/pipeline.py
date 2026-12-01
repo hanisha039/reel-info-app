@@ -107,6 +107,24 @@ def rerank_with_llm(
     )
 
 
+def get_title_info(
+    title: str,
+    media_type: str = "",
+    force_refresh: bool = False,
+    gemini_api_key: Optional[str] = None,
+    tmdb_api_key: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Gather multi-source title info from official public APIs for Tab 2 info panel."""
+    from src.info_sources import gather_title_info
+    return gather_title_info(
+        title=title,
+        media_type=media_type,
+        force_refresh=force_refresh,
+        gemini_api_key=gemini_api_key,
+        tmdb_api_key=tmdb_api_key,
+    )
+
+
 def verify_transcript_claims(
     transcript: str,
     screen_lines: Optional[List[str]] = None,
