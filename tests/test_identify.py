@@ -592,3 +592,81 @@ def test_gemini_llm_rerank_handles_api_exception(monkeypatch):
     # Must return dict with status failed or error, never crash
     assert result is not None
     assert "error" in result or result.get("status") == "failed"
+
+
+# ── Task A Unit Tests (Content Type Classifier, Book/AniList APIs, Not Sure) ─
+
+from src.identify import (
+    classify_content_type,
+    query_openlibrary_search,
+    query_google_books_search,
+    query_anilist_manga_search,
+)
+
+
+def test_classify_content_type_text_and_candidates():
+    """Verify classify_content_type combines text cues and candidate types."""
+    res = classify_content_type(
+        frames=None,
+        ocr_lines=["CHAPTER 145", "BEST MANHWA"],
+        transcript="Today we review this manhwa webtoon chapter.",
+        candidates=[{"title": "Solo Leveling", "type": "manhwa", "final_score": 0.90}],
+        library=None,
+    )
+    assert res["type"] == "manhwa_manga_webtoon"
+    assert res["confidence"] > 0.70
+    assert "manhwa" in res["why"].lower()
+
+
+def test_classify_content_type_empty_defaults_other_video():
+    """Verify classify_content_type returns other_video with 0 confidence when no signals exist."""
+    res = classify_content_type(frames=[], ocr_lines=[], transcript="", candidates=[], library=None)
+    assert res["type"] == "other_video"
+    assert res["confidence"] == 0.0
+
+
+def test_combine_not_sure_below_threshold():
+    """Verify combine marks weak candidates below 0.35 as 'Not sure'."""
+    weak_visual = [{"title_id": "m1", "title": "Unknown Clip", "type": "movie", "year": "2020", "visual_score": 0.25, "matched_frames": ["0.0s"]}]
+    res = combine(weak_visual, [])
+    assert len(res) == 1
+    assert res[0]["final_score"] < 0.35
+    assert res[0]["confidence"] == "Not sure"
+
+
+def test_book_and_anilist_manga_apis_mocked(monkeypatch):
+    """Verify Open Library, Google Books, and AniList manga APIs parse results safely."""
+    def mock_get(url, **kwargs):
+        resp = MagicMock()
+        resp.status_code = 200
+        if "openlibrary.org" in url:
+            resp.json.return_value = {
+                "docs": [{"title": "Atomic Habits", "first_publish_year": 2018, "author_name": ["James Clear"], "key": "/works/OL1", "cover_i": 123}]
+            }
+        elif "googleapis.com/books" in url:
+            resp.json.return_value = {
+                "items": [{"volumeInfo": {"title": "Atomic Habits", "publishedDate": "2018-10-16", "description": "Habit guide", "infoLink": "https://books.google.com/1"}}]
+            }
+        else:
+            resp.json.return_value = {}
+        return resp
+
+    def mock_post(url, **kwargs):
+        resp = MagicMock()
+        resp.status_code = 200
+        resp.json.return_value = {
+            "data": {"Page": {"media": [{"title": {"english": "Solo Leveling"}, "startDate": {"year": 2018}, "description": "Hunter", "siteUrl": "https://anilist.co/manga/1", "coverImage": {"large": "https://img/1.jpg"}, "countryOfOrigin": "KR"}]}}
+        }
+        return resp
+
+    import requests
+    monkeypatch.setattr(requests, "get", mock_get)
+    monkeypatch.setattr(requests, "post", mock_post)
+
+    ol = query_openlibrary_search("Atomic Habits")
+    gb = query_google_books_search("Atomic Habits")
+    al = query_anilist_manga_search("Solo Leveling")
+
+    assert ol[0]["title"] == "Atomic Habits" and ol[0]["type"] == "book"
+    assert gb[0]["title"] == "Atomic Habits" and gb[0]["source"] == "google_books"
+    assert al[0]["title"] == "Solo Leveling" and al[0]["type"] == "manhwa"

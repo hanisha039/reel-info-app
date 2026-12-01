@@ -8,6 +8,7 @@ into a unified 'What is this?' result.
 import json
 import os
 import re
+import time
 import urllib.parse
 from pathlib import Path
 from typing import List, Dict, Any, Optional
@@ -34,6 +35,10 @@ from src.config import (
     CONFIDENCE_THRESHOLD_HIGH,
     CONFIDENCE_THRESHOLD_MEDIUM,
     CONFIDENCE_THRESHOLD_LOW,
+    CONTENT_TYPES,
+    CONTENT_TYPE_PROMPTS,
+    CONTENT_TYPE_KEYWORDS,
+    CONTENT_TYPE_WEIGHTS,
 )
 
 # Global module cache so repeated calls avoid reloading weights
@@ -493,6 +498,118 @@ def query_jikan_search(query: str, timeout: float = 4.0) -> List[Dict[str, Any]]
     return results
 
 
+def query_anilist_manga_search(query: str, timeout: float = 4.0) -> List[Dict[str, Any]]:
+    """Query AniList GraphQL for manga, manhwa, and webtoon titles."""
+    results = []
+    try:
+        anilist_url = "https://graphql.anilist.co"
+        graphql_query = """
+        query ($search: String) {
+          Page(page: 1, perPage: 2) {
+            media(search: $search, type: MANGA) {
+              id
+              title { romaji english }
+              startDate { year }
+              description
+              siteUrl
+              coverImage { large }
+              countryOfOrigin
+            }
+          }
+        }
+        """
+        resp = requests.post(
+            anilist_url,
+            json={"query": graphql_query, "variables": {"search": query}},
+            timeout=timeout,
+        )
+        if resp.status_code == 200:
+            media_list = resp.json().get("data", {}).get("Page", {}).get("media", [])
+            for m in media_list:
+                t_obj = m.get("title", {})
+                title = t_obj.get("english") or t_obj.get("romaji")
+                year = str(m.get("startDate", {}).get("year") or "")
+                desc = re.sub(r'<[^>]+>', '', m.get("description") or "")
+                origin = (m.get("countryOfOrigin") or "").upper()
+                media_type = "manhwa" if origin == "KR" else "manga"
+                results.append({
+                    "title": title,
+                    "type": media_type,
+                    "year": year,
+                    "overview": desc,
+                    "url": m.get("siteUrl", ""),
+                    "poster": m.get("coverImage", {}).get("large", ""),
+                    "source": "anilist",
+                })
+    except Exception:
+        pass
+    return results
+
+
+def query_openlibrary_search(query: str, timeout: float = 4.0) -> List[Dict[str, Any]]:
+    """Query Open Library Search API for book titles."""
+    headers = {"User-Agent": "ReelInfoApp/1.0 (academic-project; https://github.com/)"}
+    url = f"https://openlibrary.org/search.json?q={urllib.parse.quote(query)}&limit=2"
+    results = []
+    try:
+        resp = requests.get(url, headers=headers, timeout=timeout)
+        if resp.status_code == 200:
+            docs = resp.json().get("docs", [])[:2]
+            for d in docs:
+                title = d.get("title")
+                if not title:
+                    continue
+                year = str(d.get("first_publish_year") or "")
+                authors = ", ".join(d.get("author_name", [])[:2])
+                key = d.get("key", "")
+                ol_url = f"https://openlibrary.org{key}" if key else ""
+                cover_id = d.get("cover_i")
+                poster = f"https://covers.openlibrary.org/b/id/{cover_id}-L.jpg" if cover_id else ""
+                overview = f"By {authors}." if authors else ""
+                results.append({
+                    "title": title,
+                    "type": "book",
+                    "year": year,
+                    "overview": overview,
+                    "url": ol_url,
+                    "poster": poster,
+                    "source": "openlibrary",
+                })
+    except Exception:
+        pass
+    return results
+
+
+def query_google_books_search(query: str, timeout: float = 4.0) -> List[Dict[str, Any]]:
+    """Query Google Books Volumes API for book titles (no key required for public search)."""
+    url = f"https://www.googleapis.com/books/v1/volumes?q={urllib.parse.quote(query)}&maxResults=2"
+    results = []
+    try:
+        resp = requests.get(url, timeout=timeout)
+        if resp.status_code == 200:
+            items = resp.json().get("items", [])[:2]
+            for item in items:
+                info = item.get("volumeInfo", {})
+                title = info.get("title")
+                if not title:
+                    continue
+                pub_date = info.get("publishedDate") or ""
+                year = pub_date[:4] if pub_date else ""
+                poster = (info.get("imageLinks") or {}).get("thumbnail", "")
+                results.append({
+                    "title": title,
+                    "type": "book",
+                    "year": year,
+                    "overview": (info.get("description") or "")[:300],
+                    "url": info.get("infoLink") or "",
+                    "poster": poster,
+                    "source": "google_books",
+                })
+    except Exception:
+        pass
+    return results
+
+
 # ── Step 3: Text Candidates Extraction ───────────────────────────────────────
 
 def text_candidates(
@@ -502,6 +619,7 @@ def text_candidates(
     titles_path: Optional[Path] = None,
     max_queries: int = 3,
     tmdb_api_key: Optional[str] = None,
+    content_type: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     """
     Identifies candidate titles from on-screen OCR text and speech transcript.
@@ -629,18 +747,37 @@ def text_candidates(
         if queries_made >= max_queries:
             break
 
-        cache_key = phrase.lower().strip()
+        cache_key = f"{content_type}:{phrase.lower().strip()}" if content_type else phrase.lower().strip()
         ext_results = []
 
         if cache_key in cache:
             ext_results = cache[cache_key]
         else:
+            if queries_made > 0:
+                time.sleep(0.25)  # Respect public API rate limits
             queries_made += 1
-            wiki_items = query_wikipedia_search(phrase)
-            tmdb_items = query_tmdb_search(phrase, api_key=tmdb_api_key)
-            jikan_items = query_jikan_search(phrase)
 
-            combined_items = wiki_items + tmdb_items + jikan_items
+            combined_items: List[Dict[str, Any]] = []
+            if content_type == "anime":
+                combined_items.extend(query_jikan_search(phrase))
+                combined_items.extend(query_wikipedia_search(phrase))
+            elif content_type == "manhwa_manga_webtoon":
+                combined_items.extend(query_anilist_manga_search(phrase))
+                combined_items.extend(query_wikipedia_search(phrase))
+            elif content_type in ("movie", "tv_show"):
+                combined_items.extend(query_tmdb_search(phrase, api_key=tmdb_api_key))
+                combined_items.extend(query_wikipedia_search(phrase))
+            elif content_type == "book":
+                combined_items.extend(query_openlibrary_search(phrase))
+                combined_items.extend(query_google_books_search(phrase))
+                combined_items.extend(query_wikipedia_search(phrase))
+            elif content_type == "other_video":
+                combined_items.extend(query_wikipedia_search(phrase))
+            else:
+                combined_items.extend(query_wikipedia_search(phrase))
+                combined_items.extend(query_tmdb_search(phrase, api_key=tmdb_api_key))
+                combined_items.extend(query_jikan_search(phrase))
+
             cache[cache_key] = combined_items
             ext_results = combined_items
             cache_dirty = True
@@ -814,3 +951,171 @@ def combine(
 
     results.sort(key=lambda c: c["final_score"], reverse=True)
     return results[:top_k]
+
+
+# ── Step 5: Content Type Classification (Task A) ─────────────────────────────
+
+def _map_candidate_type(raw_type: str) -> Optional[str]:
+    """Map candidate media type strings into one of CONTENT_TYPES."""
+    t = (raw_type or "").strip().lower()
+    if t == "anime":
+        return "anime"
+    if t == "movie":
+        return "movie"
+    if t in ("tv", "tv_show", "series"):
+        return "tv_show"
+    if t in ("manhwa", "manga", "webtoon", "manhwa_manga_webtoon"):
+        return "manhwa_manga_webtoon"
+    if t in ("book", "novel"):
+        return "book"
+    return None
+
+
+def _score_text_content_type(ocr_lines: List[str], transcript: str) -> tuple[Dict[str, float], List[str]]:
+    """Score each content type using keyword cues from OCR and transcript."""
+    combined = ((transcript or "") + " " + " ".join(ocr_lines or [])).lower()
+    raw_hits: Dict[str, int] = {ct: 0 for ct in CONTENT_TYPES}
+    matched_words: List[str] = []
+
+    for ct, keywords in CONTENT_TYPE_KEYWORDS.items():
+        for kw in keywords:
+            if re.search(r"\b" + re.escape(kw.lower()) + r"\b", combined):
+                raw_hits[ct] += 1
+                if kw not in matched_words:
+                    matched_words.append(kw)
+
+    total_hits = sum(raw_hits.values())
+    if total_hits == 0:
+        return {}, []
+
+    scores = {ct: round(raw_hits[ct] / total_hits, 4) for ct in CONTENT_TYPES}
+    return scores, matched_words[:5]
+
+
+def _score_clip_content_type(
+    frames: List[np.ndarray],
+    model: Any,
+    preprocess: Any,
+    device: str = "cpu",
+) -> Dict[str, float]:
+    """Zero-shot OpenCLIP classification over keyframes averaged across frames."""
+    if not frames or model is None or preprocess is None:
+        return {}
+    if not hasattr(model, "encode_text") or not hasattr(model, "encode_image"):
+        return {}
+
+    try:
+        import open_clip
+
+        frame_embs = embed_frames(frames, model, preprocess, device=device)
+        if frame_embs.shape[0] == 0:
+            return {}
+
+        prompts = [CONTENT_TYPE_PROMPTS[ct] for ct in CONTENT_TYPES]
+        tokens = open_clip.tokenize(prompts).to(device)
+        with torch.no_grad():
+            text_embs = model.encode_text(tokens)
+            text_embs = text_embs / text_embs.norm(dim=-1, keepdim=True)
+            img_tensor = torch.from_numpy(frame_embs).to(device)
+            # Cosine similarity per frame: (n_frames, n_types), scaled & softmaxed
+            logits = (img_tensor @ text_embs.T) * 25.0
+            probs = torch.softmax(logits, dim=-1).mean(dim=0).cpu().numpy()
+
+        return {ct: round(float(probs[i]), 4) for i, ct in enumerate(CONTENT_TYPES)}
+    except Exception:
+        return {}
+
+
+def _score_candidate_content_type(candidates: List[Dict[str, Any]]) -> Dict[str, float]:
+    """Aggregate content-type signal from the top title candidates."""
+    if not candidates:
+        return {}
+    scores = {ct: 0.0 for ct in CONTENT_TYPES}
+    total = 0.0
+    for cand in candidates[:3]:
+        mapped = _map_candidate_type(cand.get("type", ""))
+        if mapped:
+            w = max(0.1, float(cand.get("final_score", 0.0) or 0.1))
+            scores[mapped] += w
+            total += w
+    if total == 0.0:
+        return {}
+    return {ct: round(scores[ct] / total, 4) for ct in CONTENT_TYPES}
+
+
+def classify_content_type(
+    frames: Optional[List[np.ndarray]] = None,
+    ocr_lines: Optional[List[str]] = None,
+    transcript: str = "",
+    candidates: Optional[List[Dict[str, Any]]] = None,
+    library: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """
+    Classify the video into one of CONTENT_TYPES by combining:
+      a) text cues from transcript and OCR lines
+      b) zero-shot OpenCLIP prompt similarity averaged over keyframes
+      c) types of the top title candidates
+    Returns dict with 'type', 'confidence', 'why', and per-signal 'scores'.
+    """
+    text_scores, matched_kws = _score_text_content_type(ocr_lines or [], transcript)
+
+    clip_scores: Dict[str, float] = {}
+    if frames and library is not None:
+        clip_scores = _score_clip_content_type(
+            frames=frames,
+            model=library.get("model"),
+            preprocess=library.get("preprocess"),
+            device=library.get("device", "cpu"),
+        )
+
+    cand_scores = _score_candidate_content_type(candidates or [])
+
+    active_signals = []
+    if text_scores:
+        active_signals.append(("text", CONTENT_TYPE_WEIGHTS["text"], text_scores))
+    if clip_scores:
+        active_signals.append(("clip", CONTENT_TYPE_WEIGHTS["clip"], clip_scores))
+    if cand_scores:
+        active_signals.append(("candidates", CONTENT_TYPE_WEIGHTS["candidates"], cand_scores))
+
+    if not active_signals:
+        return {
+            "type": "other_video",
+            "confidence": 0.0,
+            "why": "No text cues, visual prompts, or title candidates were available.",
+            "scores": {ct: 0.0 for ct in CONTENT_TYPES},
+            "signals": {"text": {}, "clip": {}, "candidates": {}},
+        }
+
+    total_w = sum(w for _, w, _ in active_signals)
+    combined = {ct: 0.0 for ct in CONTENT_TYPES}
+    for _, w, sig_scores in active_signals:
+        norm_w = w / total_w
+        for ct in CONTENT_TYPES:
+            combined[ct] += norm_w * sig_scores.get(ct, 0.0)
+
+    combined = {ct: round(val, 4) for ct, val in combined.items()}
+    best_type = max(CONTENT_TYPES, key=lambda ct: combined[ct])
+    best_conf = combined[best_type]
+
+    why_parts = []
+    if text_scores and matched_kws:
+        why_parts.append(f"text cues ({', '.join(matched_kws)})")
+    if clip_scores:
+        top_clip = max(CONTENT_TYPES, key=lambda ct: clip_scores.get(ct, 0.0))
+        why_parts.append(f"zero-shot OpenCLIP frames favored '{top_clip}' ({clip_scores[top_clip]:.2f})")
+    if cand_scores:
+        top_cand_t = max(CONTENT_TYPES, key=lambda ct: cand_scores.get(ct, 0.0))
+        why_parts.append(f"top title candidates are '{top_cand_t}'")
+
+    return {
+        "type": best_type,
+        "confidence": best_conf,
+        "why": "; ".join(why_parts) + "." if why_parts else "Classified from available signals.",
+        "scores": combined,
+        "signals": {
+            "text": text_scores,
+            "clip": clip_scores,
+            "candidates": cand_scores,
+        },
+    }

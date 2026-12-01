@@ -3,6 +3,7 @@
 All notable changes to this project are documented here.
 
 ## [Unreleased]
+- Task A: Added `classify_content_type()` (combining text cues, zero-shot OpenCLIP prompts, and candidate types), Open Library / Google Books / AniList Manga APIs with content-type-aware routing, content-type chip in Tab 2, and mocked unit tests in `tests/test_identify.py`.
 - Task 11: Final polish — updated `README.md` with Mermaid architecture diagram, real `eval/report.md` results table, and limitations/ethics; added `docs/DEMO_SCRIPT.md` and `docs/VIVA_QA.md`; verified clean `pip install -r requirements.txt` in a fresh temporary venv.
 - Added Photo (`analyze_image`) and Link (`analyze_link`) input options alongside Upload a Video in `app.py` and `src/pipeline.py`, including image EXIF provenance checks (`extract_image_provenance`) and unit tests (`tests/test_photo_link.py`).
 - Task 10: Evaluation harness (`scripts/run_eval.py`, `src/eval_metrics.py`, `eval/labels.csv`) measuring Top-1/Top-3 identification accuracy, visual vs text vs combined ablation, claim verdict agreement & confusion matrix, runtime stats, `--no-llm` comparison mode, and `eval/accuracy.png` bar chart, with unit tests in `tests/test_eval.py`.

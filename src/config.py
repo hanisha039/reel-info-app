@@ -223,4 +223,38 @@ GEMINI_MODEL = "gemini-2.5-flash"
 # Pretrained deepfake / AI-image detector on HuggingFace (Apache-2.0, ViT-based, ~327 MB)
 DEEPFAKE_MODEL_NAME = "dima806/deepfake_vs_real_image_detection"
 
+# ── Content Type Classification Settings (Task A) ───────────────────────────
+CONTENT_TYPES = (
+    "anime",
+    "movie",
+    "tv_show",
+    "manhwa_manga_webtoon",
+    "book",
+    "other_video",
+)
+
+CONTENT_TYPE_PROMPTS = {
+    "anime": "a screenshot from an anime",
+    "movie": "a scene from a live-action movie",
+    "tv_show": "a scene from a live-action television show or series",
+    "manhwa_manga_webtoon": "a manhwa, manga, or webtoon comic panel",
+    "book": "a book cover or printed book page",
+    "other_video": "an ordinary social media video or vlog",
+}
+
+CONTENT_TYPE_KEYWORDS = {
+    "anime": ["anime", "episode", "ep", "opening", "ending", "ost", "amv", "crunchyroll", "sub", "dub", "shonen", "isekai"],
+    "movie": ["movie", "film", "cinema", "trailer", "box office", "director", "actor", "theaters", "hollywood", "bollywood"],
+    "tv_show": ["season", "series", "episode", "show", "netflix", "sitcom", "finale", "tv", "drama"],
+    "manhwa_manga_webtoon": ["manhwa", "manga", "webtoon", "chapter", "ch", "panel", "scanlation", "regressor"],
+    "book": ["book", "novel", "author", "page", "pages", "chapter", "read", "reading", "paperback", "hardcover", "bestseller"],
+    "other_video": ["vlog", "tutorial", "recipe", "workout", "news", "podcast", "travel", "haul", "unboxing"],
+}
+
+CONTENT_TYPE_WEIGHTS = {
+    "text": 0.35,
+    "clip": 0.40,
+    "candidates": 0.25,
+}
+
 

@@ -495,6 +495,14 @@ if "result" in st.session_state:
         combined_candidates = data.get("combined_candidates", [])
         visual_status = data.get("visual_status", "ok")
 
+        # Content-Type Chip (Task A)
+        ct_info = ident.get("content_type") or {}
+        if ct_info:
+            ct_label = str(ct_info.get("type", "other_video")).replace("_", " ").title()
+            ct_conf = float(ct_info.get("confidence", 0.0) or 0.0)
+            ct_why = ct_info.get("why", "")
+            st.info(f"🏷️ **Content Type:** `{ct_label}` (Confidence: `{ct_conf:.0%}`) — {ct_why}")
+
         if visual_status != "ok":
             if "build the library first" in visual_status.lower():
                 st.warning("⚠️ Reference library not found. Build the library first with: `python scripts/build_library.py`")
@@ -603,6 +611,12 @@ if "result" in st.session_state:
 
             # Expander: How was this decided?
             with st.expander("🔍 How was this decided? (Detailed scores & signals)"):
+                if ct_info and ct_info.get("scores"):
+                    ct_scores_str = " | ".join(
+                        f"`{k}`: {v:.2f}" for k, v in ct_info["scores"].items() if v > 0
+                    )
+                    if ct_scores_str:
+                        st.markdown(f"**Content-Type Scores:** {ct_scores_str}")
                 st.markdown(
                     "**Scoring Weights:** Visual Similarity: `55%`, Text Clue Match: `45%`, Multimodal Agreement Bonus: `+0.10`.\n\n"
                     "Scores are combined and mapped to confidence tiers: "
