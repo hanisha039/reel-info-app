@@ -1,4 +1,4 @@
-# Evaluation Report (`no-llm` mode)
+# Evaluation Report (`llm` mode)
 
 - **Videos evaluated:** 6
 - **Missing videos skipped:** 11
@@ -28,8 +28,8 @@ Evaluated on **5** video(s) with a labeled `true_title`.
 
 ## 3. Runtime
 
-- **Average runtime:** 40.91s
-- **Max runtime:** 74.77s
+- **Average runtime:** 28.82s
+- **Max runtime:** 77.46s
 
 ## 4. Failures
 
@@ -40,11 +40,11 @@ Evaluated on **5** video(s) with a labeled `true_title`.
 - `vampire_squid_fact_1.jpg`: Claim mismatch (expected 'contradicted', got 'not enough info')
 - `the_hour_after_midnight_1.mp4`: Identification miss (expected 'The Hour After Midnight', got 'The Queen of Flow'); Claim mismatch (expected 'none', got 'not enough info')
 
-## 5. Comparison: `no-llm` vs `llm`
+## 5. Comparison: `llm` vs `no-llm`
 
-| Metric | no-llm | llm |
+| Metric | llm | no-llm |
 | --- | ---: | ---: |
-| Combined Top-1 | 20.0% | 0.0% |
-| Combined Top-3 | 20.0% | 0.0% |
-| Claim Agreement | 66.7% | 83.3% |
-| Avg Runtime | 40.91s | 15.95s |
+| Combined Top-1 | 20.0% | 20.0% |
+| Combined Top-3 | 20.0% | 20.0% |
+| Claim Agreement | 66.7% | 66.7% |
+| Avg Runtime | 28.82s | 40.91s |
