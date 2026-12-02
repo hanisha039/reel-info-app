@@ -64,7 +64,9 @@ flowchart LR
 
 ## How to Run
 
-Start the Streamlit web app:
+**Option A (One-click Windows launcher):** Double-click `Launch_Reel_Info_Assistant.bat` (or the **Reel Info Assistant** Desktop shortcut).
+
+**Option B (Terminal):** Start the Streamlit web app:
 ```powershell
 .venv\Scripts\python.exe -m streamlit run app.py
 ```
