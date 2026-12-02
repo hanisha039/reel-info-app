@@ -908,6 +908,7 @@ def combine(
             }
 
     # 3. Compute final scores, confidence labels, and explanations
+    has_text_cands = len(text_candidates) > 0
     results = []
     for cand in merged.values():
         v_score = cand["visual_score"]
@@ -915,7 +916,11 @@ def combine(
 
         # Multimodal confirmation bonus: both visual and text clues support this title
         multimodal_bonus = MULTIMODAL_BONUS if (v_score >= 0.20 and t_score >= 0.40) else 0.0
-        final_score = round(min(1.0, (visual_weight * v_score) + (text_weight * t_score) + multimodal_bonus), 4)
+        if not has_text_cands and v_score > 0:
+            # Pure visual / panel video (no speech or title text clues): don't penalize by 0.55x
+            final_score = round(min(1.0, v_score * 0.90), 4)
+        else:
+            final_score = round(min(1.0, (visual_weight * v_score) + (text_weight * t_score) + multimodal_bonus), 4)
         cand["final_score"] = final_score
 
         # Determine confidence label

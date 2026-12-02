@@ -31,10 +31,11 @@ def rerank_candidates_with_gemini(
     ocr_lines: List[str],
     api_key: Optional[str] = None,
     model_name: Optional[str] = None,
+    frames: Optional[List[Any]] = None,
 ) -> Optional[Dict[str, Any]]:
     """
     Reranks candidate titles using Google's Gemini Flash model.
-    Passes speech transcript, on-screen text, and candidate list.
+    Passes speech transcript, on-screen text, candidate list, and optional keyframe images.
     Returns a structured dict:
         {
             "best_title": str,
@@ -71,26 +72,37 @@ def rerank_candidates_with_gemini(
         transcript_text = transcript if transcript else "(No spoken words detected)"
 
         prompt = (
-            "You are an expert film, television, anime, and media researcher helping determine what title a short social media reel is about.\n\n"
+            "You are an expert film, television, anime, manhwa/webtoon, and book researcher helping determine the single exact title a short social media reel is about.\n\n"
             f"SPEECH TRANSCRIPT: {transcript_text}\n\n"
             f"ON-SCREEN TEXT (OCR): {ocr_text}\n\n"
             f"TOP CANDIDATE MATCHES FOUND BY VISUAL & TEXT SEARCH:\n{candidates_text}\n\n"
             "INSTRUCTIONS:\n"
-            "1. Carefully examine the transcript and on-screen text for title mentions, character names, quotes, hashtags, or plot clues.\n"
-            "2. Compare against the candidate list. Decide which title is the most accurate match, or identify the correct title if clearly named in clues.\n"
-            "3. If clues are ambiguous, contradictory, or too generic, set confidence to 'Low' or 'Not sure'.\n"
+            "1. Carefully examine any attached video/panel frames, the transcript, and on-screen text for art style, characters, title mentions, quotes, or plot clues.\n"
+            "2. Pick the SINGLE most accurate title. If the panels clearly show a specific manhwa/anime/movie not listed in the candidates, name that exact title and set is_in_candidates to false.\n"
+            "3. If clues are ambiguous or generic, set confidence to 'Low' or 'Not sure'.\n"
             "4. Return strictly valid JSON matching this schema:\n"
             "{\n"
             '  "best_title": "<Title string>",\n'
             '  "confidence": "High" | "Medium" | "Low" | "Not sure",\n'
-            '  "reason": "<1-2 concise sentences explaining why based on the evidence>",\n'
+            '  "reason": "<1-2 concise sentences explaining why based on the panels/evidence>",\n'
             '  "is_in_candidates": true | false\n'
             "}"
         )
 
+        contents: Any = prompt
+        if frames:
+            import cv2
+            parts = [prompt]
+            for frame in frames[:4]:
+                ok, buf = cv2.imencode(".jpg", frame)
+                if ok:
+                    parts.append(types.Part.from_bytes(data=buf.tobytes(), mime_type="image/jpeg"))
+            if len(parts) > 1:
+                contents = parts
+
         response = client.models.generate_content(
             model=target_model,
-            contents=prompt,
+            contents=contents,
             config=types.GenerateContentConfig(
                 response_mime_type="application/json",
                 temperature=0.1,

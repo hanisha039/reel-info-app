@@ -552,74 +552,83 @@ if "result" in st.session_state:
                 "Never treat guesses as certainty. Below are the closest candidate matches:"
             )
 
-        if combined_candidates:
-            # Display up to 3 result cards
-            top3 = combined_candidates[:3]
-            for rank, c in enumerate(top3, start=1):
-                with st.container(border=True):
-                    col_poster, col_info = st.columns([1, 4])
-                    with col_poster:
-                        poster_path = c.get("poster", "")
-                        has_image = False
-                        if poster_path:
-                            local_p = Path(poster_path)
-                            if local_p.exists():
-                                st.image(str(local_p), width="stretch")
-                                has_image = True
-                            elif str(poster_path).startswith("http"):
-                                st.image(poster_path, width="stretch")
-                                has_image = True
-                        if not has_image:
-                            st.markdown(
-                                "<div style='text-align: center; font-size: 55px; padding: 25px 0;'>🎬</div>",
-                                unsafe_allow_html=True,
-                            )
-
-                    with col_info:
-                        title_text = c.get("title", "Unknown Title")
-                        year_text = f" ({c.get('year')})" if c.get("year") else ""
-                        st.markdown(f"### {rank}. {title_text}{year_text}")
-
-                        # Confidence and Category badges
-                        conf = c.get("confidence", "Not sure")
-                        conf_badge = (
-                            "🟢 **High Confidence**" if conf == "High"
-                            else "🟡 **Medium Confidence**" if conf == "Medium"
-                            else "🟠 **Low Confidence**" if conf == "Low"
-                            else "⚪ **Not Sure**"
-                        )
-                        category = str(c.get("type", "Unknown")).capitalize()
+        def _render_candidate_card(c: dict, rank: int, is_best: bool = False) -> None:
+            with st.container(border=True):
+                col_poster, col_info = st.columns([1, 4])
+                with col_poster:
+                    poster_path = c.get("poster", "")
+                    has_image = False
+                    if poster_path:
+                        local_p = Path(poster_path)
+                        if local_p.exists():
+                            st.image(str(local_p), width="stretch")
+                            has_image = True
+                        elif str(poster_path).startswith("http"):
+                            st.image(poster_path, width="stretch")
+                            has_image = True
+                    if not has_image:
                         st.markdown(
-                            f"**Category:** `{category}` &nbsp;|&nbsp; "
-                            f"**Confidence:** {conf_badge} &nbsp;|&nbsp; "
-                            f"**Combined Score:** `{c.get('final_score', 0.0):.2f}`"
+                            "<div style='text-align: center; font-size: 55px; padding: 25px 0;'>🎬</div>",
+                            unsafe_allow_html=True,
                         )
 
-                        # Why explanation
-                        st.markdown(f"**Why:** {c.get('why', 'Matched based on visual / text similarity.')}")
+                with col_info:
+                    title_text = c.get("title", "Unknown Title")
+                    year_text = f" ({c.get('year')})" if c.get("year") else ""
+                    prefix = "Best Match: " if is_best else f"{rank}. "
+                    st.markdown(f"### {prefix}{title_text}{year_text}")
 
-                        # External reference links
-                        link_parts = []
-                        if c.get("wikipedia_url"):
-                            link_parts.append(f"[🌐 Wikipedia]({c['wikipedia_url']})")
-                        if c.get("tmdb_url"):
-                            link_parts.append(f"[🎬 TMDB]({c['tmdb_url']})")
-                        elif c.get("url") and "themoviedb" in c.get("url"):
-                            link_parts.append(f"[🎬 TMDB]({c['url']})")
-                        if c.get("mal_url"):
-                            link_parts.append(f"[🍙 MyAnimeList]({c['mal_url']})")
-                        elif c.get("url") and "myanimelist" in c.get("url"):
-                            link_parts.append(f"[🍙 MyAnimeList]({c['url']})")
-                        elif c.get("url"):
-                            link_parts.append(f"[🔗 Reference Link]({c['url']})")
+                    # Confidence and Category badges
+                    conf = c.get("confidence", "Not sure")
+                    conf_badge = (
+                        "🟢 **High Confidence**" if conf == "High"
+                        else "🟡 **Medium Confidence**" if conf == "Medium"
+                        else "🟠 **Low Confidence**" if conf == "Low"
+                        else "⚪ **Not Sure**"
+                    )
+                    category = str(c.get("type", "Unknown")).replace("_", " ").capitalize()
+                    st.markdown(
+                        f"**Category:** `{category}` &nbsp;|&nbsp; "
+                        f"**Confidence:** {conf_badge} &nbsp;|&nbsp; "
+                        f"**Combined Score:** `{c.get('final_score', 0.0):.2f}`"
+                    )
 
-                        if link_parts:
-                            st.markdown(" • ".join(link_parts))
+                    # Why explanation
+                    st.markdown(f"**Why:** {c.get('why', 'Matched based on visual / text similarity.')}")
 
-                        # Overview / synopsis
-                        if c.get("overview"):
-                            with st.expander("📖 Synopsis"):
-                                st.write(c.get("overview"))
+                    # External reference links
+                    link_parts = []
+                    if c.get("wikipedia_url"):
+                        link_parts.append(f"[🌐 Wikipedia]({c['wikipedia_url']})")
+                    if c.get("tmdb_url"):
+                        link_parts.append(f"[🎬 TMDB]({c['tmdb_url']})")
+                    elif c.get("url") and "themoviedb" in c.get("url"):
+                        link_parts.append(f"[🎬 TMDB]({c['url']})")
+                    if c.get("mal_url"):
+                        link_parts.append(f"[🍙 MyAnimeList]({c['mal_url']})")
+                    elif c.get("url") and "myanimelist" in c.get("url"):
+                        link_parts.append(f"[🍙 MyAnimeList]({c['url']})")
+                    elif c.get("url"):
+                        link_parts.append(f"[🔗 Reference Link]({c['url']})")
+
+                    if link_parts:
+                        st.markdown(" • ".join(link_parts))
+
+                    # Overview / synopsis
+                    if c.get("overview"):
+                        with st.expander("📖 Synopsis"):
+                            st.write(c.get("overview"))
+
+        if combined_candidates:
+            # Show the single best match prominently at the top
+            _render_candidate_card(combined_candidates[0], rank=1, is_best=True)
+
+            # Keep runner-ups tucked neatly in a collapsed expander
+            runners = combined_candidates[1:3]
+            if runners:
+                with st.expander("📋 Other possible matches (2–3)", expanded=False):
+                    for rank, c in enumerate(runners, start=2):
+                        _render_candidate_card(c, rank=rank, is_best=False)
 
             # Expander: How was this decided?
             with st.expander("🔍 How was this decided? (Detailed scores & signals)"):

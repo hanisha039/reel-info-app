@@ -467,7 +467,45 @@ def _run_identification(
             transcript=transcript,
             ocr_lines=ocr_lines,
             api_key=gemini_api_key,
+            frames=bgr_frames,
         )
+        # If Gemini Vision identified a specific title not in the top local match, promote it to #1
+        if (
+            isinstance(llm_verdict, dict)
+            and llm_verdict.get("best_title")
+            and llm_verdict.get("confidence") in ("High", "Medium")
+        ):
+            best_name = llm_verdict["best_title"].strip()
+            existing_idx = next(
+                (i for i, c in enumerate(combined) if c.get("title", "").strip().lower() == best_name.lower()),
+                None,
+            )
+            if existing_idx is not None:
+                top_item = combined.pop(existing_idx)
+                top_item["confidence"] = llm_verdict["confidence"]
+                top_item["why"] = f"{llm_verdict.get('reason', '')} ({top_item.get('why', '')})".strip()
+                combined.insert(0, top_item)
+            else:
+                conf_score = 0.85 if llm_verdict["confidence"] == "High" else 0.65
+                combined.insert(0, {
+                    "title_id": f"gemini_{best_name.lower().replace(' ', '_')}",
+                    "title": best_name,
+                    "type": content_type_res.get("type", "unknown"),
+                    "year": "",
+                    "visual_score": 0.0,
+                    "text_score": 0.0,
+                    "final_score": conf_score,
+                    "confidence": llm_verdict["confidence"],
+                    "why": llm_verdict.get("reason", "Identified directly from keyframes by Gemini Vision."),
+                    "source": "gemini_vision",
+                    "url": "",
+                    "wikipedia_url": "",
+                    "tmdb_url": "",
+                    "mal_url": "",
+                    "overview": "",
+                    "poster": "",
+                })
+                combined = combined[:5]
 
     return {
         "status": "ok",

@@ -670,3 +670,12 @@ def test_book_and_anilist_manga_apis_mocked(monkeypatch):
     assert ol[0]["title"] == "Atomic Habits" and ol[0]["type"] == "book"
     assert gb[0]["title"] == "Atomic Habits" and gb[0]["source"] == "google_books"
     assert al[0]["title"] == "Solo Leveling" and al[0]["type"] == "manhwa"
+
+
+def test_combine_visual_only_panel_match():
+    """Verify silent panel-only matches (no text_candidates) are not penalized by 0.55x."""
+    vis = [{"title_id": "m1", "title": "Solo Leveling", "type": "manhwa", "year": "2018", "visual_score": 0.75, "matched_frames": ["1.0s"]}]
+    res = combine(vis, [])
+    assert len(res) == 1
+    assert res[0]["final_score"] == 0.675
+    assert res[0]["confidence"] == "Medium"
