@@ -156,9 +156,13 @@ def extract_claims(
     valid_key = get_gemini_api_key(api_key)
     if not valid_key:
         logger.info("[claims] No GEMINI_API_KEY – using heuristic claim extraction.")
-        # Simple heuristic: extract sentences containing numbers or key factual terms.
-        # Combine transcript and screen lines into text for sentence splitting.
-        combined = "\n".join([transcript or "", "\n".join(screen_lines or [])])
+        # Combine transcript and screen lines (filter @handles and join wrapped OCR lines with spaces)
+        clean_ocr = [
+            ln.strip() for ln in (screen_lines or [])
+            if ln.strip() and not ln.strip().startswith("@")
+        ]
+        ocr_joined = re.sub(r"\s+", " ", " ".join(clean_ocr)).strip()
+        combined = "\n".join(p for p in [transcript or "", ocr_joined] if p)
         # Split into sentences using punctuation.
         sentences = re.split(r"(?<=[.!?])\s+", combined)
         # Define keywords indicating factual claims.
@@ -177,6 +181,7 @@ def extract_claims(
             r"\bboils?\b|\bboiled\b|\bboiling\b",
             r"\bdegrees?\b|\bcelsius\b|\bfahrenheit\b",
             r"\bdiscovered\b|\binvented\b",
+            r"\bborn\b|\bmutation\b|\bspecies\b",
         ]
         # Exclude greetings/opinions patterns.
         exclude_patterns = [
@@ -203,7 +208,7 @@ def extract_claims(
                 # Determine type heuristically.
                 claim_type = "other"
                 health_keywords = ["cure", "cured", "cures", "disease", "health", "medical", "virus", "symptom", "treatment", "doctor", "medicine", "cancer"]
-                science_keywords = ["water", "boil", "celsius", "fahrenheit", "physics", "chemistry", "biology", "brain", "space", "planet", "solar", "energy", "gravity", "sea level"]
+                science_keywords = ["water", "boil", "celsius", "fahrenheit", "physics", "chemistry", "biology", "brain", "space", "planet", "solar", "energy", "gravity", "sea level", "mutation", "species", "squid", "animal"]
                 s_lower = s.lower()
                 if any(kw in s_lower for kw in health_keywords):
                     claim_type = "health"
