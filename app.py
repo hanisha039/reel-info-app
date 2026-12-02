@@ -344,6 +344,74 @@ if "result" in st.session_state:
     for step, msg in data.get("errors", {}).items():
         st.warning(f"⚠️ {step}: {msg}")
 
+    # ── Quick Fact & Entertainment Context Summary (shown immediately) ────────
+    _ident_top = data.get("identification", {})
+    _ct_data = _ident_top.get("content_type") or {}
+    _ct_type = _ct_data.get("type", "other_video")
+    _ct_label = str(_ct_type).replace("_", " ").title()
+    _claims_verif = data.get("claims_verification", [])
+    _top_match = (_ident_top.get("combined_candidates") or [None])[0]
+
+    with st.container(border=True):
+        st.markdown("### 📋 Quick Context & Fact Check")
+        is_entertainment_type = _ct_type in ("anime", "movie", "tv_show", "manhwa_manga_webtoon", "book")
+        if is_entertainment_type and not _claims_verif:
+            st.info(
+                f"🎭 **Entertainment / Fiction Context (`{_ct_label}`):** "
+                "This appears to be entertainment/storytelling content rather than a real-world factual claim."
+            )
+        elif is_entertainment_type:
+            st.caption(f"🎭 Detected context: **{_ct_label}** (with checkable statements below)")
+
+        if _claims_verif:
+            for _idx, _entry in enumerate(_claims_verif, start=1):
+                _c_text = _entry.get("claim", {}).get("claim", "")
+                _ver = _entry.get("verification", {})
+                _v = _ver.get("verdict", "not enough info").replace("_", " ").lower()
+                _ev_list = _entry.get("evidence", [])
+                _ev_lines = []
+                for _ev in _ev_list[:2]:
+                    _esrc = _ev.get("source", "Source")
+                    _etit = _ev.get("title", "Link")
+                    _eurl = _ev.get("url", "#")
+                    _etxt = (_ev.get("text", "") or "").strip()
+                    _ev_lines.append(f"- **{_esrc} ([{_etit}]({_eurl})):** {_etxt}")
+                _ev_block = "\n".join(_ev_lines) if _ev_lines else "_No matching website passage passed the relevance filter._"
+
+                if _v == "contradicted":
+                    st.error(
+                        f"**Claim {_idx} — Contradicted by trusted websites**\n\n"
+                        f"- **What the reel said/showed:** \"{_c_text}\"\n"
+                        f"- **What trusted websites state instead:**\n{_ev_block}"
+                    )
+                elif _v == "supported":
+                    st.success(
+                        f"**Claim {_idx} — Supported by trusted websites**\n\n"
+                        f"- **What the reel said/showed:** \"{_c_text}\"\n"
+                        f"- **Website evidence:**\n{_ev_block}"
+                    )
+                else:
+                    st.warning(
+                        f"**Claim {_idx} — Not enough info to confirm or deny**\n\n"
+                        f"- **What the reel said/showed:** \"{_c_text}\"\n"
+                        f"- **Websites discussing this topic:**\n{_ev_block}"
+                    )
+        else:
+            if not is_entertainment_type:
+                st.info("ℹ️ No checkable real-world factual claims were detected in this reel.")
+            if _top_match:
+                _t_links = []
+                if _top_match.get("wikipedia_url"):
+                    _t_links.append(f"[Wikipedia]({_top_match['wikipedia_url']})")
+                if _top_match.get("tmdb_url"):
+                    _t_links.append(f"[TMDB]({_top_match['tmdb_url']})")
+                if _top_match.get("mal_url"):
+                    _t_links.append(f"[MyAnimeList]({_top_match['mal_url']})")
+                if _top_match.get("url") and not any(_top_match["url"] in x for x in _t_links):
+                    _t_links.append(f"[Reference]({_top_match['url']})")
+                if _t_links:
+                    st.markdown(f"**Websites with info on `{_top_match.get('title', 'this topic')}`:** " + " • ".join(_t_links))
+
     # ── Tabs ──────────────────────────────────────────────────────────────────
     tab1, tab2, tab3, tab4, tab5 = st.tabs([
         "1 – Signals",
@@ -851,7 +919,11 @@ if "result" in st.session_state:
         )
         claims_data = data.get("claims_verification", [])
         if not claims_data:
-            st.info("No factual claims were detected in the reel.")
+            ct_kind = str((data.get("identification", {}).get("content_type") or {}).get("type", "other_video")).replace("_", " ").title()
+            st.info(
+                f"No factual claims were detected in this reel. "
+                f"(Detected content type: **{ct_kind}** — likely entertainment or opinion rather than a verifiable factual claim.)"
+            )
         else:
             for idx, entry in enumerate(claims_data, start=1):
                 claim_obj = entry.get("claim", {})
@@ -863,12 +935,17 @@ if "result" in st.session_state:
                 rationale = verification.get("rationale", "")
 
                 st.subheader(f"Claim {idx}: {claim_text}")
-                st.caption(f"Type: {claim_type}")
+                st.caption(f"Type: {claim_type} | Stated in reel: \"{claim_text}\"")
 
                 # Two-column layout: claim side vs evidence side
                 col_left, col_right = st.columns([1, 2])
                 with col_left:
-                    st.markdown(f"**Verdict:** {verdict.title()}")
+                    if verdict.lower() == "contradicted":
+                        st.error(f"**Verdict:** {verdict.title()} (disagrees with trusted websites)")
+                    elif verdict.lower() == "supported":
+                        st.success(f"**Verdict:** {verdict.title()} (matches trusted websites)")
+                    else:
+                        st.warning(f"**Verdict:** {verdict.title()}")
                     st.metric("NLI Score", f"{nli_score:.2f}")
                     st.caption(
                         "NLI score = how strongly the evidence text matches the verdict, "
@@ -878,8 +955,15 @@ if "result" in st.session_state:
                         st.markdown(f"**Rationale:** {rationale}")
                 with col_right:
                     evidence_list = entry.get("evidence", [])
+                    if verdict.lower() == "contradicted":
+                        st.markdown("**What trusted websites state instead (correct information):**")
+                    elif verdict.lower() == "supported":
+                        st.markdown("**Trusted website passages supporting this:**")
+                    else:
+                        st.markdown("**Websites discussing this topic:**")
+
                     if not evidence_list:
-                        st.caption("No evidence snippets collected.")
+                        st.caption("No evidence snippets passed the relevance filter.")
                     else:
                         for ev in evidence_list:
                             src = ev.get("source", "")
@@ -887,7 +971,7 @@ if "result" in st.session_state:
                             url = ev.get("url", "#")
                             snippet = ev.get("text", "")
                             st.markdown(
-                                f"- **{src}**: [{title}]({url})\\n  {snippet}"
+                                f"- **{src}**: [{title}]({url})\n  {snippet}"
                             )
                 st.divider()
         # End of claims loop
