@@ -14,6 +14,7 @@ Usage:
 
 import argparse
 import csv
+import gc
 import json
 import sys
 import time
@@ -35,6 +36,7 @@ from src.eval_metrics import (
 )
 from src.pipeline import (
     analyze_video,
+    analyze_image,
     load_identify_library,
     load_ocr_reader,
     load_whisper_model,
@@ -105,7 +107,7 @@ def evaluate_dataset(
     ocr_reader = None
     identify_lib = None
     try:
-        whisper_model = load_whisper_model("base")
+        whisper_model = load_whisper_model("tiny")
     except Exception as e:
         print(f"[warn] Could not pre-load Whisper: {e}", flush=True)
     try:
@@ -125,15 +127,24 @@ def evaluate_dataset(
         fname = row.get("file", "").strip()
         print(f"[{idx}/{len(existing_items)}] ({mode_name}) Evaluating {fname}...", flush=True)
         t0 = time.perf_counter()
-        out = analyze_video(
-            str(vpath),
-            max_frames=8,
-            whisper_model=whisper_model,
-            ocr_reader=ocr_reader,
-            identify_library=identify_lib,
-            enable_llm_rerank=use_llm,
-            verifier_mode=verifier_mode,
-        )
+        if vpath.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp", ".bmp"):
+            out = analyze_image(
+                str(vpath),
+                ocr_reader=ocr_reader,
+                identify_library=identify_lib,
+                enable_llm_rerank=use_llm,
+                verifier_mode=verifier_mode,
+            )
+        else:
+            out = analyze_video(
+                str(vpath),
+                max_frames=8,
+                whisper_model=whisper_model,
+                ocr_reader=ocr_reader,
+                identify_library=identify_lib,
+                enable_llm_rerank=use_llm,
+                verifier_mode=verifier_mode,
+            )
         runtime = round(time.perf_counter() - t0, 3)
 
         data = out.get("data", {})
@@ -198,6 +209,7 @@ def evaluate_dataset(
             "runtime_seconds": runtime,
             "errors": errors_str,
         })
+        gc.collect()
 
     return results, skipped
 

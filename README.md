@@ -103,14 +103,14 @@ To run the unit test suite:
 
 ### Current Evaluation Results (`eval/report.md`)
 
-| Metric | Measured Result (`no-llm` / `llm`) | Notes |
+| Metric | Measured Result (`no-llm`) | Notes |
 | --- | --- | --- |
-| Videos evaluated | **0** (`10` missing skipped) | Add 5–20 reels to `eval/videos/` before trusting results |
-| Visual only (Top-1 / Top-3) | `0.0% (0/0)` / `0.0% (0/0)` | From `eval/report.md` |
-| Text only (Top-1 / Top-3) | `0.0% (0/0)` / `0.0% (0/0)` | From `eval/report.md` |
-| Combined (Top-1 / Top-3) | `0.0% (0/0)` / `0.0% (0/0)` | From `eval/report.md` |
-| Claim verdict agreement | `0.0% (0/0)` | From `eval/report.md` |
-| Average / Max runtime | `0.00s` / `0.00s` | From `eval/report.md` |
+| Videos / images evaluated | **6** (`11` missing skipped) | Real user-provided clips & images in `eval/videos/` |
+| Visual only (Top-1 / Top-3) | `20.0% (1/5)` / `20.0% (1/5)` | `Solo Leveling` matched; others outside 450-title library |
+| Text only (Top-1 / Top-3) | `20.0% (1/5)` / `20.0% (1/5)` | Sound-effect OCR (`RUFFLE`) & long merged lines hurt text matching |
+| Combined (Top-1 / Top-3) | `20.0% (1/5)` / `20.0% (1/5)` | From `eval/report.md` |
+| Claim verdict agreement | `66.7% (4/6)` | 1 fake-science image conservatively flagged `not enough info` |
+| Average / Max runtime | `40.91s` / `74.77s` | Sequential CPU inference (`whisper tiny` + EasyOCR + OpenCLIP + ViT) |
 
 ---
 
