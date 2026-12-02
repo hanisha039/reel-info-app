@@ -679,3 +679,34 @@ def test_combine_visual_only_panel_match():
     assert len(res) == 1
     assert res[0]["final_score"] == 0.675
     assert res[0]["confidence"] == "Medium"
+
+
+def test_text_candidates_book_quote_match(monkeypatch, tmp_path):
+    """Verify a quote/line from a book page matches the book title even when the title is not in the quote."""
+    def mock_get(url, **kwargs):
+        resp = MagicMock()
+        resp.status_code = 200
+        if "openlibrary.org" in url:
+            resp.json.return_value = {
+                "docs": [{"title": "Nineteen Eighty-Four", "first_publish_year": 1949, "author_name": ["George Orwell"], "key": "/works/OL1168083W"}]
+            }
+        elif "wikipedia.org" in url:
+            resp.json.return_value = {"query": {"search": []}}
+        else:
+            resp.json.return_value = {}
+        return resp
+
+    import requests
+    import src.identify
+    monkeypatch.setattr(requests, "get", mock_get)
+    monkeypatch.setattr(src.identify, "SEARCH_CACHE_FILE", tmp_path / "cache.json")
+    monkeypatch.setattr(src.identify, "CACHE_DIR", tmp_path)
+
+    cands = text_candidates(
+        ocr_lines=["It was a bright cold day in April, and the clocks were striking thirteen."],
+        transcript="",
+        library_titles={},
+        max_queries=2,
+        content_type="book",
+    )
+    assert any(c["title"] == "Nineteen Eighty-Four" and c["type"] == "book" for c in cands)

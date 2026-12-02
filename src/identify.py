@@ -610,6 +610,61 @@ def query_google_books_search(query: str, timeout: float = 4.0) -> List[Dict[str
     return results
 
 
+def query_book_quote_search(quote_line: str, timeout: float = 4.0) -> List[Dict[str, Any]]:
+    """
+    Search Open Library, Google Books, and Wikipedia full-text search for a
+    quoted line/sentence from a book page so we can identify the book even when
+    the title itself is not printed in the photo.
+    """
+    clean_q = re.sub(r'["\u201c\u201d]', '', (quote_line or "")).strip()[:140]
+    if len(clean_q.split()) < 4:
+        return []
+
+    quoted = f'"{clean_q}"'
+    results: List[Dict[str, Any]] = []
+    headers = {"User-Agent": "ReelInfoApp/1.0 (academic-project; https://github.com/)"}
+
+    # 1. Open Library full-text / quote search
+    for item in query_openlibrary_search(quoted, timeout=timeout):
+        item["quote_match"] = True
+        results.append(item)
+
+    # 2. Google Books exact-phrase search
+    for item in query_google_books_search(quoted, timeout=timeout):
+        item["quote_match"] = True
+        results.append(item)
+
+    # 3. Wikipedia full-text search (often indexes famous book opening lines / quotes)
+    try:
+        wiki_url = (
+            "https://en.wikipedia.org/w/api.php?action=query&list=search"
+            f"&srsearch={urllib.parse.quote(quoted)}&srlimit=2&format=json"
+        )
+        resp = requests.get(wiki_url, headers=headers, timeout=timeout)
+        if resp.status_code == 200:
+            hits = resp.json().get("query", {}).get("search", [])[:2]
+            for h in hits:
+                title = h.get("title", "")
+                if not title or "disambiguation" in title.lower():
+                    continue
+                snippet = re.sub(r'<[^>]+>', '', h.get("snippet", ""))
+                page_url = f"https://en.wikipedia.org/wiki/{urllib.parse.quote(title.replace(' ', '_'))}"
+                results.append({
+                    "title": title,
+                    "type": "book",
+                    "year": "",
+                    "overview": snippet,
+                    "url": page_url,
+                    "wikipedia_url": page_url,
+                    "source": "wikipedia_quote",
+                    "quote_match": True,
+                })
+    except Exception:
+        pass
+
+    return results
+
+
 # ── Step 3: Text Candidates Extraction ───────────────────────────────────────
 
 def text_candidates(
@@ -809,6 +864,55 @@ def text_candidates(
                         "text_score": scaled_ext_score,
                         "matched_phrase": phrase,
                         "source": item.get("source", "external"),
+                        "url": item.get("url", ""),
+                        "wikipedia_url": item.get("wikipedia_url", ""),
+                        "tmdb_url": item.get("tmdb_url", ""),
+                        "mal_url": item.get("mal_url", ""),
+                        "overview": item.get("overview", ""),
+                        "poster": item.get("poster", ""),
+                    }
+
+    # 3b. Book quote / line search for longer sentences (e.g. photo of a book page)
+    has_strong_match = any(c.get("text_score", 0.0) >= 0.85 for c in candidates_by_key.values())
+    if max_queries > 0 and (content_type == "book" or not has_strong_match):
+        raw_lines = list(ocr_lines or [])
+        if transcript:
+            raw_lines.extend(re.split(r'[.!?]+', transcript))
+        quote_candidates = [
+            re.sub(r'\s+', ' ', ln).strip()
+            for ln in raw_lines
+            if 25 <= len(ln.strip()) <= 140 and len(ln.strip().split()) >= 5
+        ]
+        # Prefer longest, most distinctive lines first (max 2)
+        quote_candidates.sort(key=len, reverse=True)
+        for q_line in quote_candidates[:2]:
+            q_key = f"bookquote:{q_line.lower()}"
+            if q_key in cache:
+                q_results = cache[q_key]
+            else:
+                if queries_made > 0:
+                    time.sleep(0.25)
+                queries_made += 1
+                q_results = query_book_quote_search(q_line)
+                cache[q_key] = q_results
+                cache_dirty = True
+
+            for rank_idx, item in enumerate(q_results[:4]):
+                item_title = item.get("title", "")
+                if not item_title:
+                    continue
+                quote_score = round(max(0.55, 0.82 - (rank_idx * 0.08)), 4)
+                ext_key = f"ext_{item.get('source', 'book')}_{re.sub(r'[^a-z0-9]', '', item_title.lower())}"
+                existing = candidates_by_key.get(ext_key)
+                if existing is None or quote_score > existing["text_score"]:
+                    candidates_by_key[ext_key] = {
+                        "title_id": ext_key,
+                        "title": item_title,
+                        "type": item.get("type", "book"),
+                        "year": item.get("year", ""),
+                        "text_score": quote_score,
+                        "matched_phrase": q_line[:60] + ("..." if len(q_line) > 60 else ""),
+                        "source": item.get("source", "book_quote"),
                         "url": item.get("url", ""),
                         "wikipedia_url": item.get("wikipedia_url", ""),
                         "tmdb_url": item.get("tmdb_url", ""),

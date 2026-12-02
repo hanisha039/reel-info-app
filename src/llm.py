@@ -78,8 +78,9 @@ def rerank_candidates_with_gemini(
             f"TOP CANDIDATE MATCHES FOUND BY VISUAL & TEXT SEARCH:\n{candidates_text}\n\n"
             "INSTRUCTIONS:\n"
             "1. Carefully examine any attached video/panel frames, the transcript, and on-screen text for art style, characters, title mentions, quotes, or plot clues.\n"
-            "2. Pick the SINGLE most accurate title. If the panels clearly show a specific manhwa/anime/movie not listed in the candidates, name that exact title and set is_in_candidates to false.\n"
-            "3. If clues are ambiguous or generic, set confidence to 'Low' or 'Not sure'.\n"
+            "2. If the image or OCR text shows a book page, quote, or passage, identify the exact book title (and mention the author in the reason) from that line.\n"
+            "3. Pick the SINGLE most accurate title. If the frames clearly show a specific anime/manhwa/movie/book not listed in the candidates, name that exact title and set is_in_candidates to false.\n"
+            "4. If clues are ambiguous or generic, set confidence to 'Low' or 'Not sure'.\n"
             "4. Return strictly valid JSON matching this schema:\n"
             "{\n"
             '  "best_title": "<Title string>",\n'
